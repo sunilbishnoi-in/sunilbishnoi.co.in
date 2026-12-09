@@ -46,7 +46,6 @@ for (const [file, meta] of Object.entries(result.metafile.outputs)) {
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const wa = (t) => (SITE.whatsapp ? `https://wa.me/${SITE.whatsapp}?text=${encodeURIComponent(t)}` : '');
 const jsonLd = (o) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, '\\u003c')}</script>`;
-const LOGO = '<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#c6613f"/><path d="M7 22h18" stroke="#faf9f5" stroke-width="2.5" stroke-linecap="round"/><path d="M10 22a6 6 0 0 1 12 0" fill="#faf9f5"/></svg>';
 
 const BUSINESS = {
   '@context': 'https://schema.org',
@@ -62,6 +61,27 @@ const BUSINESS = {
   priceRange: '₹4,999 – ₹49,999',
   ...(SITE.whatsapp ? { telephone: `+${SITE.whatsapp}` } : {}),
 };
+// Extra structured data so Google and AI answer engines (ChatGPT, Perplexity, Gemini, Claude) can
+// state clearly who this is, what is offered, for how much, and where.
+Object.assign(BUSINESS, {
+  '@type': ['ProfessionalService', 'LocalBusiness'],
+  alternateName: 'Sunil Bishnoi Web Design',
+  slogan: 'Fast, simple websites for any business in India.',
+  areaServed: [{ '@type': 'Country', name: 'India' }, { '@type': 'State', name: 'Rajasthan' }],
+  knowsAbout: ['Website design', 'Website development', 'Small business websites', 'Local SEO', 'Google Business Profile', 'Website maintenance', 'Online booking and payments'],
+  availableLanguage: ['English', 'Hindi'],
+  openingHoursSpecification: { '@type': 'OpeningHoursSpecification', dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], opens: '10:00', closes: '19:00' },
+  hasOfferCatalog: {
+    '@type': 'OfferCatalog',
+    name: 'Website plans',
+    itemListElement: [
+      { '@type': 'Offer', name: 'One-time website build', description: 'A fast, mobile-friendly website you own: design, build, domain and Google setup.', price: '4999', priceCurrency: 'INR', itemOffered: { '@type': 'Service', name: 'Website design and development' } },
+      { '@type': 'Offer', name: 'Fully managed website', description: 'Website built, hosted, updated and looked after every month.', priceCurrency: 'INR', priceSpecification: { '@type': 'UnitPriceSpecification', price: '999', priceCurrency: 'INR', unitText: 'MONTH' }, itemOffered: { '@type': 'Service', name: 'Website management and maintenance' } },
+    ],
+  },
+});
+const WEBSITE = { '@context': 'https://schema.org', '@type': 'WebSite', '@id': `${SITE.url}/#website`, url: SITE.url, name: SITE.brand, inLanguage: 'en-IN', publisher: { '@id': `${SITE.url}/#business` } };
+const PERSON = { '@context': 'https://schema.org', '@type': 'Person', '@id': `${SITE.url}/#sunil`, name: SITE.brand, jobTitle: 'Web developer', worksFor: { '@id': `${SITE.url}/#business` }, homeLocation: { '@type': 'Place', name: 'Rajasthan, India' }, url: SITE.url };
 const faqLd = (list) => ({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: list.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) });
 
 const fontPreload = ['serif', 'sans'].map((f) => `<link rel="preload" href="/assets/fonts/${f}.woff2" as="font" type="font/woff2" crossorigin>`).join('\n');
@@ -81,17 +101,26 @@ ${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" hr
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${SITE.url}${path}">
-<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<meta property="og:locale" content="en_IN">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(description)}">
+<meta name="author" content="${esc(SITE.brand)}">
+<meta name="geo.region" content="IN-RJ">
+<meta name="geo.placename" content="Rajasthan, India">
+${noindex ? '' : `<link rel="alternate" hreflang="en-IN" href="${SITE.url}${path}">
+<link rel="alternate" hreflang="x-default" href="${SITE.url}${path}">`}
+<link rel="icon" href="data:,">
 ${fontPreload}
 <link rel="stylesheet" href="${asset.css}">
 <script type="module" src="${asset.js}"></script>
-${[BUSINESS, ...schema].map(jsonLd).join('\n')}
+${[BUSINESS, WEBSITE, PERSON, ...schema].map(jsonLd).join('\n')}
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="/">${LOGO}Sunil Bishnoi</a>
+    <a class="brand" href="/">Sunil Bishnoi</a>
     <nav class="nav" id="nav" aria-label="Main">
       <a href="/#why">Why a website</a>
       <a href="/#options">Options</a>
@@ -109,7 +138,7 @@ ${body}
 <footer class="foot">
   <div class="wrap">
     <div>
-      <a class="brand" href="/">${LOGO}Sunil Bishnoi</a>
+      <a class="brand" href="/">Sunil Bishnoi</a>
       <p>Independent web developer, ${esc(SITE.region)}. <a href="mailto:${SITE.email}">${SITE.email}</a></p>
     </div>
     <nav aria-label="Footer"><a href="/#prices">Prices</a><a href="/#contact">Contact</a><a href="/privacy/">Privacy</a><span>© ${YEAR}</span></nav>
@@ -122,7 +151,6 @@ ${body}
 // ---------- blocks ----------
 function contactBlock() {
   const w = wa('Hi Sunil, I need a website for my business.');
-  const chip = (name, v, label, checked) => `<label class="chip"><input type="radio" name="${name}" value="${v}"${checked ? ' checked' : ''}><span>${esc(label)}</span></label>`;
   return `
 <section class="sec sec--alt" id="contact" aria-labelledby="contact-h">
   <div class="wrap contact">
@@ -151,15 +179,13 @@ function contactBlock() {
         <div class="field"><label for="f-city">City <small>— optional</small></label><input id="f-city" name="city" autocomplete="address-level2" maxlength="60"></div>
       </div>
       <div class="form-step"><span>2</span>What you need</div>
-      <fieldset class="field" data-group="need" aria-describedby="e-need"><legend>What do you need?</legend>
-        <div class="chips">${NEEDS.map(([v, l]) => chip('need', v, l)).join('')}</div>
-        <span class="err" id="e-need"></span></fieldset>
-      <fieldset class="field" data-group="plan"><legend>Which option sounds right?</legend>
-        <div class="plans">
-          <label class="plan"><input type="radio" name="plan" value="build"><span><b>One-time build</b><small>You own and run it</small><em>from ₹4,999</em></span></label>
-          <label class="plan"><input type="radio" name="plan" value="managed"><span><b>Fully managed</b><small>I run and update it for you</small><em>from ₹999/mo</em></span></label>
-          <label class="plan"><input type="radio" name="plan" value="not-sure" checked><span><b>Not sure yet</b><small>I’ll suggest what fits your business</small><em>free advice</em></span></label>
-        </div></fieldset>
+      <div class="pair">
+        <div class="field"><label for="f-need">What do you need?</label>
+          <select id="f-need" name="need" required aria-describedby="e-need"><option value="" selected disabled>Choose one…</option>${NEEDS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
+          <span class="err" id="e-need"></span></div>
+        <div class="field"><label for="f-plan">Which option? <small>— optional</small></label>
+          <select id="f-plan" name="plan"><option value="not-sure" selected>Not sure yet — suggest one</option><option value="build">One-time build (from ₹4,999)</option><option value="managed">Fully managed (from ₹999/month)</option></select></div>
+      </div>
       <div class="field"><label for="f-msg">Anything else? <small>— optional</small></label><textarea id="f-msg" name="message" maxlength="2000" placeholder="What does your business do? Do you have a website already?"></textarea></div>
       <div class="hp" aria-hidden="true"><label for="f-web">Leave empty</label><input id="f-web" name="website" tabindex="-1" autocomplete="off"></div>
       ${SITE.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${SITE.turnstileSiteKey}"></div>` : ''}
@@ -400,7 +426,7 @@ const admin = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <title>Admin · Sunil Bishnoi</title>
-<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="data:,">
 ${fontPreload}
 <link rel="stylesheet" href="${asset.adminCss}">
 <script type="module" src="${asset.adminJs}"></script>
@@ -426,13 +452,44 @@ await writeFile(join(OUT, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>${SITE.url}/</loc><lastmod>${today}</lastmod></url>
   <url><loc>${SITE.url}/privacy/</loc><lastmod>${today}</lastmod></url>
+  <url><loc>${SITE.url}/llms.txt</loc><lastmod>${today}</lastmod></url>
 </urlset>
 `);
+// AI answer engines may read the public pages (GEO); private areas stay closed to everyone.
+const AI_BOTS = ['GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'Claude-SearchBot', 'Claude-User', 'PerplexityBot', 'Perplexity-User', 'Google-Extended', 'Applebot-Extended'];
 await writeFile(join(OUT, 'robots.txt'), `User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /admin/
 
+${AI_BOTS.map((b) => `User-agent: ${b}\nAllow: /\nDisallow: /api/\nDisallow: /admin/`).join('\n\n')}
+
 Sitemap: ${SITE.url}/sitemap.xml
+`);
+
+// llms.txt: a plain summary AI assistants read to answer questions about this business.
+await writeFile(join(OUT, 'llms.txt'), `# ${SITE.brand} — Websites for small businesses in India
+
+> ${SITE.brand} is an independent web developer based in Rajasthan, India. He builds fast, simple websites for any small business across India (shops, clinics, cafés, service providers, coaching centres, companies) and can look after them every month.
+
+## Plans and prices (INR)
+- One-time build: from ₹4,999. Mobile-friendly website, WhatsApp and call buttons, Google Maps, enquiry form, domain and Google setup. The client owns it.
+- Fully managed: from ₹999 per month. Built, hosted, updated and maintained. Month to month, cancel any time.
+- Only other cost: the domain name, usually ₹500–1,200 a year. Most websites go live in about a week.
+
+## How it works
+1. Free quote: a short call, then a fixed written price the same day.
+2. A preview link in 2–3 days to check on a phone.
+3. Build, Google setup, speed and security checks.
+4. Live in about a week, with 15 days of free fixes.
+
+## Frequently asked questions
+${FAQ.map(([q, a]) => `- **${q}** ${a}`).join('\n')}
+
+## Contact
+- Free quote form: ${SITE.url}/#contact
+- Email: ${SITE.email}
+- Languages: English, Hindi
+- Serves all of India (remotely), based in Rajasthan
 `);
 console.log('Built:', Object.values(asset).join(', '));

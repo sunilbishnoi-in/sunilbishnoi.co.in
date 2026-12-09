@@ -210,3 +210,4 @@ dialog::backdrop { background: rgb(20 20 19 / .45); }
 dialog[open] { animation: pop .18s ease-out; }
 @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+.auth-brand { font-family: var(--serif); font-weight: 600; font-size: 1.05rem; color: var(--clay-deep); margin: 0 0 1rem; }

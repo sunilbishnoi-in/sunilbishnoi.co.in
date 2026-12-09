@@ -10,7 +10,7 @@
 //   ZEPTO_HOST         default "api.zeptomail.in"
 //   TURNSTILE_SECRET * when set, a Turnstile token is required
 
-import { ownerAlert, customerAck, sendZepto } from '../../lib/emails.js';
+import { sendLeadEmails } from '../../lib/emails.js';
 import { json, clean, ipHash, sameOrigin, readJson } from '../../lib/http.js';
 import { istDateTime } from '../../lib/time.js';
 
@@ -18,7 +18,6 @@ const NEEDS = new Set(['new', 'redo', 'shop', 'care', 'unsure']);
 const PLANS = new Set(['not-sure', 'build', 'managed']);
 const MAX = { name: 80, phone: 20, email: 120, business: 120, city: 60, need: 10, plan: 20, message: 2000, page: 120 };
 const PER_IP_10MIN = 5;
-const OWNER_EMAIL = 'contact@sunilbishnoi.co.in'; // default alert address when LEAD_NOTIFY_TO is not set
 const NAME_RE = /^[\p{L}\p{M}][\p{L}\p{M} .'-]{1,79}$/u;
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[a-z]{2,}$/i;
 
@@ -82,33 +81,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
 export const onRequest = () => json({ ok: false, error: 'Method not allowed.' }, 405);
 
 async function afterSave(env, lead, host) {
-  // Customer confirmation and owner alert are sent independently: one failing never blocks the other.
-  const notifyTo = env.LEAD_NOTIFY_TO || OWNER_EMAIL;
-  const errors = [];
-  let alertOk = false, ackOk = false;
-  if (!env.ZEPTOMAIL_TOKEN || !env.MAIL_FROM) {
-    console.warn('lead: email skipped — set ZEPTOMAIL_TOKEN and MAIL_FROM');
-    errors.push('ZEPTOMAIL_TOKEN or MAIL_FROM not set');
-  } else {
-    if (lead.email) {
-      try {
-        const c = customerAck(lead, host);
-        await sendZepto(env, { to: lead.email, toName: lead.name, subject: c.subject, html: c.html, text: c.text, replyTo: { address: notifyTo, name: env.MAIL_FROM_NAME || 'Sunil Bishnoi' } });
-        ackOk = true;
-      } catch (e) { errors.push('customer: ' + e.message); }
-    }
-    try {
-      const a = ownerAlert(lead);
-      await sendZepto(env, { to: notifyTo, subject: a.subject, html: a.html, text: a.text, replyTo: lead.email ? { address: lead.email, name: lead.name } : null });
-      alertOk = true;
-    } catch (e) { errors.push('alert: ' + e.message); }
-  }
-  const status = errors.length && !alertOk && !ackOk
-    ? (env.ZEPTOMAIL_TOKEN && env.MAIL_FROM ? 'failed' : 'skipped')
-    : errors.length ? 'failed' : lead.email ? 'both-sent' : 'alert-sent';
-  if (errors.length) console.error('lead: email problem', lead.ref, errors.join(' | '));
-  await env.DB.prepare('UPDATE leads SET mail_status = ?1, mail_error = ?2 WHERE id = ?3')
-    .bind(status, errors.length ? errors.join(' | ').slice(0, 500) : null, lead.id).run();
+  const { status, error } = await sendLeadEmails(env, lead, host);
+  if (error) console.error('lead: email problem', lead.ref, error);
+  await env.DB.prepare('UPDATE leads SET mail_status = ?1, mail_error = ?2 WHERE id = ?3').bind(status, error, lead.id).run();
   await env.DB.prepare("DELETE FROM leads WHERE status IN ('new','contacted','quoted','lost') AND client_id IS NULL AND created_at < datetime('now','-12 months')").run();
 }
 

@@ -4,7 +4,7 @@
 import { json, clean, ipHash, sameOrigin, readJson, HttpError } from '../../../lib/http.js';
 import { login, currentUser, sessionCookie, clearCookie, changePassword, requestPasswordReset, resetPassword } from '../../../lib/auth.js';
 import { istDateTime } from '../../../lib/time.js';
-import { passwordReset, testEmail, ownerAlert, customerAck, sendZepto } from '../../../lib/emails.js';
+import { passwordReset, testEmail, sendZepto, sendLeadEmails } from '../../../lib/emails.js';
 
 const OWNER_EMAIL = 'contact@sunilbishnoi.co.in';
 const mailReady = (env) => !!(env.ZEPTOMAIL_TOKEN && env.MAIL_FROM);
@@ -85,15 +85,10 @@ export async function onRequest(ctx) {
         const l = await env.DB.prepare('SELECT * FROM leads WHERE id = ?1').bind(id).first();
         if (!l) throw new HttpError(404, 'Not found.');
         const lead = { ...l, receivedAt: istDateTime(l.created_at) + ' IST' };
-        const host = new URL(request.url).host;
-        const to = env.LEAD_NOTIFY_TO || OWNER_EMAIL;
-        const errs = [];
-        if (l.email) { try { const c = customerAck(lead, host); await sendZepto(env, { to: l.email, toName: l.name, subject: c.subject, html: c.html, text: c.text, replyTo: { address: to, name: 'Sunil Bishnoi' } }); } catch (e) { errs.push('customer: ' + e.message); } }
-        try { const a = ownerAlert(lead); await sendZepto(env, { to, subject: a.subject, html: a.html, text: a.text }); } catch (e) { errs.push('alert: ' + e.message); }
-        const status = errs.length ? 'failed' : l.email ? 'both-sent' : 'alert-sent';
-        await env.DB.prepare('UPDATE leads SET mail_status = ?1, mail_error = ?2 WHERE id = ?3').bind(status, errs.join(' | ').slice(0, 500) || null, id).run();
+        const { status, error } = await sendLeadEmails(env, lead, new URL(request.url).host);
+        await env.DB.prepare('UPDATE leads SET mail_status = ?1, mail_error = ?2 WHERE id = ?3').bind(status, error, id).run();
         await audit('lead.resend', 'lead', id, status);
-        if (errs.length) throw new HttpError(502, errs.join(' | ').slice(0, 300));
+        if (error) throw new HttpError(502, error.slice(0, 300));
         return json({ ok: true, status });
       }
 

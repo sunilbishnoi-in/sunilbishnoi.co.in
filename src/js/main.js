@@ -42,7 +42,7 @@ if (form) {
     email: (v) => (v && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) ? 'That email doesn’t look right.' : ''),
   };
 
-  // Radio groups (need) live in a <fieldset data-group>; text fields are single inputs.
+  // Every field is a single input or select.
   const target = (name) => form.querySelector(`[data-group="${name}"]`) || form.elements[name];
   const setError = (name, msg) => {
     const el = target(name);
@@ -53,9 +53,9 @@ if (form) {
 
   Object.keys(rules).forEach((name) => {
     const el = form.elements[name];
-    if (el instanceof HTMLInputElement) el.addEventListener('blur', () => { if (el.value) setError(name, rules[name](el.value)); });
+    if (el && el.tagName === 'INPUT') el.addEventListener('blur', () => { if (el.value) setError(name, rules[name](el.value)); });
   });
-  form.querySelectorAll('input[name="need"]').forEach((r) => r.addEventListener('change', () => setError('need', '')));
+  form.elements.need.addEventListener('change', () => setError('need', ''));
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -64,7 +64,7 @@ if (form) {
     for (const [name, check] of Object.entries(rules)) {
       const msg = check(form.elements[name].value);
       setError(name, msg);
-      if (msg && !first) first = name === 'need' ? form.querySelector('input[name="need"]') : form.elements[name];
+      if (msg && !first) first = form.elements[name];
     }
     if (first) { first.focus(); return; }
 

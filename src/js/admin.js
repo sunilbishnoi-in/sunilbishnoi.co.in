@@ -5,7 +5,7 @@ const NEED = { new: 'New website', redo: 'Redo website', shop: 'Orders / booking
 const PLAN = { build: 'One-time', managed: 'Managed', 'not-sure': 'Not sure' };
 const LEAD_STATUS = ['new', 'contacted', 'quoted', 'won', 'lost'];
 const STAGES = ['onboarding', 'design', 'build', 'live', 'paused', 'cancelled'];
-const MAIL = { pending: 'Sending…', skipped: 'Not sent', 'alert-sent': 'Sent to you', 'both-sent': 'Sent to both', failed: 'Failed' };
+const MAIL = { pending: 'Sending…', skipped: 'Not sent', 'alert-sent': 'Sent to you', 'both-sent': 'Sent to customer (you in CC)', failed: 'Failed' };
 let me = null;
 let newCount = 0;
 
@@ -22,18 +22,6 @@ function h(tag, props = {}, ...kids) {
   for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   return el;
 }
-const svgLogo = (cls) => {
-  const ns = 'http://www.w3.org/2000/svg';
-  const s = document.createElementNS(ns, 'svg');
-  s.setAttribute('viewBox', '0 0 32 32');
-  s.setAttribute('aria-hidden', 'true');
-  if (cls) s.setAttribute('class', cls);
-  const add = (t, a) => { const e = document.createElementNS(ns, t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); s.append(e); };
-  add('rect', { width: 32, height: 32, rx: 7, fill: '#c6613f' });
-  add('path', { d: 'M7 22h18', stroke: '#faf9f5', 'stroke-width': 2.5, 'stroke-linecap': 'round' });
-  add('path', { d: 'M10 22a6 6 0 0 1 12 0', fill: '#faf9f5' });
-  return s;
-};
 
 const rupees = (p) => '₹' + Math.round((p || 0) / 100).toLocaleString('en-IN');
 // Times in IST as dd-mm-yyyy hh:mm:ss; plain dates (due dates) as dd-mm-yyyy.
@@ -92,7 +80,7 @@ function shell(title, sub, actions, ...content) {
   app.replaceChildren(
     h('div', { class: 'shell' },
       h('aside', { class: 'side' },
-        h('a', { class: 'brand', href: '#/' }, svgLogo(), h('span', {}, 'Sunil Bishnoi', h('small', {}, 'Admin'))),
+        h('a', { class: 'brand', href: '#/' }, h('span', {}, 'Sunil Bishnoi', h('small', {}, 'Admin'))),
         h('nav', { class: 'menu', 'aria-label': 'Admin' },
           NAV.map(([href, label]) => h('a', { href, 'aria-current': href === current ? 'page' : null }, label,
             href === '#/leads' && newCount ? h('span', { class: 'count', 'aria-label': `${newCount} new` }, newCount) : null))),
@@ -113,7 +101,7 @@ async function logout() { try { await api('logout', { method: 'POST' }); } catch
 // ---------- public pages: login / forgot / reset ----------
 function authCard(title, intro, ...kids) {
   app.replaceChildren(h('div', { class: 'auth' },
-    h('div', { class: 'auth-card' }, svgLogo('logo'), h('h1', {}, title), intro ? h('p', { class: 'sub' }, intro) : null, ...kids),
+    h('div', { class: 'auth-card' }, h('p', { class: 'auth-brand' }, 'Sunil Bishnoi'), h('h1', {}, title), intro ? h('p', { class: 'sub' }, intro) : null, ...kids),
     h('p', { class: 'auth-foot' }, h('a', { href: '/' }, '← Back to website'))));
   document.title = `${title} · Admin`;
 }

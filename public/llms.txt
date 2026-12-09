@@ -1,0 +1,32 @@
+# Sunil Bishnoi — Websites for small businesses in India
+
+> Sunil Bishnoi is an independent web developer based in Rajasthan, India. He builds fast, simple websites for any small business across India (shops, clinics, cafés, service providers, coaching centres, companies) and can look after them every month.
+
+## Plans and prices (INR)
+- One-time build: from ₹4,999. Mobile-friendly website, WhatsApp and call buttons, Google Maps, enquiry form, domain and Google setup. The client owns it.
+- Fully managed: from ₹999 per month. Built, hosted, updated and maintained. Month to month, cancel any time.
+- Only other cost: the domain name, usually ₹500–1,200 a year. Most websites go live in about a week.
+
+## How it works
+1. Free quote: a short call, then a fixed written price the same day.
+2. A preview link in 2–3 days to check on a phone.
+3. Build, Google setup, speed and security checks.
+4. Live in about a week, with 15 days of free fixes.
+
+## Frequently asked questions
+- **How long does it take?** A one-page site takes 2–3 days. A site with 5–8 pages takes about a week. Larger sites take 2–3 weeks. You get a preview link to check on your phone before anything goes live.
+- **What’s the difference between the two options?** With the one-time build I make the site and hand everything over — domain, code and logins. You own it and run it. With the managed plan I also host it, keep it updated and backed up, make your changes and send you a short monthly report.
+- **Are there any other costs?** Only the domain name, usually ₹500–1,200 a year, registered in your name. Hosting is on Cloudflare, which is free for most sites. No hidden charges.
+- **Will my business show up on Google?** Every site is set up to be found: proper page titles, a sitemap, structured data, Google Search Console, and help with your Google Business Profile. Nobody can honestly promise the #1 spot, but nothing technical will hold you back.
+- **I don’t know anything about websites. Is that a problem?** Not at all. You tell me about your business in plain words; I handle everything technical. On the managed plan you never have to log in to anything.
+- **Can you redo my existing website?** Yes. I can rebuild an old, slow or broken site and move it to fast free hosting, keeping your domain and Google ranking. Send me the link and I’ll tell you what needs fixing.
+- **Can I update the website myself?** On the one-time build you get everything you need to edit it yourself, and I show you how. On the managed plan you don’t have to — just send changes on WhatsApp.
+- **Can customers book, order or pay online?** Yes — booking forms, WhatsApp ordering, product catalogues and UPI/card payments through Razorpay are all possible. Tell me what you need and I’ll quote for it.
+- **What do I need to give you?** Your business name, what you offer, your prices if you want them shown, a few photos and your contact details. If you don’t have good photos or text, I help you write and arrange them.
+- **How do payments work?** 50% to start and 50% once you approve the design, before it goes live. UPI or bank transfer, with a proper invoice. The managed plan is billed monthly, or yearly with two months free.
+
+## Contact
+- Free quote form: https://sunilbishnoi.co.in/#contact
+- Email: contact@sunilbishnoi.co.in
+- Languages: English, Hindi
+- Serves all of India (remotely), based in Rajasthan
