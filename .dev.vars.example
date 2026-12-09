@@ -1,0 +1,10 @@
+# Copy to .dev.vars for local testing (never commit .dev.vars)
+ZOHO_CLIENT_ID=
+ZOHO_CLIENT_SECRET=
+ZOHO_REFRESH_TOKEN=
+ZOHO_ACCOUNT_ID=
+ZOHO_FROM=hello@sunilbishnoi.co.in
+LEAD_NOTIFY_TO=
+ZOHO_DC=in
+TURNSTILE_SECRET=
+IP_SALT=change-me-to-random-text

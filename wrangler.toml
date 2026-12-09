@@ -1,0 +1,8 @@
+name = "sunilbishnoi"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sb-leads"
+database_id = "3cdc05d0-06c8-4d0e-adde-58b437b34d34"

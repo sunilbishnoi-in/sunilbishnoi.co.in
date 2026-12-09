@@ -1,0 +1,16 @@
+{
+  "name": "sunilbishnoi-co-in",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs && npx wrangler pages dev",
+    "db:schema": "npx wrangler d1 execute sb-leads --remote --file=schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.172.1"
+  }
+}
