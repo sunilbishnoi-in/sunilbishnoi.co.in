@@ -18,3 +18,10 @@
 
 /api/*
   X-Robots-Tag: noindex
+
+# The project's own *.pages.dev addresses are copies of the real site: keep them out of Google.
+https://:project.pages.dev/*
+  X-Robots-Tag: noindex
+
+https://:version.:project.pages.dev/*
+  X-Robots-Tag: noindex

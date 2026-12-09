@@ -3,7 +3,7 @@
 // allow-listed fields and values, audit log for every change.
 import { json, clean, ipHash, sameOrigin, readJson, HttpError } from '../../../lib/http.js';
 import { login, currentUser, sessionCookie, clearCookie, changePassword, requestPasswordReset, resetPassword } from '../../../lib/auth.js';
-import { istDateTime } from '../../../lib/time.js';
+import { istDateTime, istDay } from '../../../lib/time.js';
 import { passwordReset, testEmail, sendZepto, sendLeadEmails } from '../../../lib/emails.js';
 
 const OWNER_EMAIL = 'contact@sunilbishnoi.co.in';
@@ -69,7 +69,12 @@ export async function onRequest(ctx) {
         await audit('password.change', 'user', u.id);
         return json({ ok: true });
       }
-      case 'GET /dashboard': return json({ ok: true, ...(await dashboard(env)), mail: mailReady(env) });
+      case 'GET /dashboard': return json({ ok: true, email: u.email, ...(await dashboard(env)), mail: mailReady(env) });
+      case 'GET /analytics': {
+        const days = [7, 30, 90].includes(Number(new URL(request.url).searchParams.get('days'))) ? Number(new URL(request.url).searchParams.get('days')) : 30;
+        return json({ ok: true, email: u.email, ...(await analytics(env, days)) });
+      }
+      case 'GET /live': return json({ ok: true, ...(await live(env)) });
       case 'POST /test-email': {
         if (!mailReady(env)) throw new HttpError(400, 'ZEPTOMAIL_TOKEN or MAIL_FROM is missing in Cloudflare → Settings → Variables. Redeploy after adding them.');
         const to = env.LEAD_NOTIFY_TO || OWNER_EMAIL;
@@ -266,9 +271,12 @@ async function doLogin(request, env) {
   return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(token) });
 }
 
+// Everything the home screen needs in ONE round trip to the database.
 async function dashboard(env) {
-  const q = (sql) => env.DB.prepare(sql).first();
-  const [leads, clients, money, overdue] = await Promise.all([
+  const today = istDay();
+  const from30 = istDay(new Date(Date.now() - 29 * 864e5));
+  const q = (sql, ...a) => env.DB.prepare(sql).bind(...a);
+  const r = await env.DB.batch([
     q(`SELECT SUM(status='new') AS new, SUM(status IN ('contacted','quoted')) AS open,
          SUM(created_at > datetime('now','-30 days')) AS last30, SUM(status='won' AND updated_at > datetime('now','-30 days')) AS won30
        FROM leads`),
@@ -277,15 +285,85 @@ async function dashboard(env) {
     q(`SELECT COALESCE(SUM(CASE WHEN status='sent' THEN amount_paise END),0) AS unpaid_paise,
          COALESCE(SUM(CASE WHEN status='paid' AND paid_on >= date('now','start of month') THEN amount_paise END),0) AS paid_month_paise FROM invoices`),
     q(`SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise),0) AS paise FROM invoices WHERE status='sent' AND due_date < date('now')`),
+    q('SELECT id, ref, created_at, name, need, status FROM leads ORDER BY id DESC LIMIT 6'),
+    q("SELECT i.id, i.number, i.due_date, i.amount_paise, c.id AS client_id, c.name AS client_name FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.status = 'sent' ORDER BY i.due_date LIMIT 5"),
+    q('SELECT day, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors FROM pageviews WHERE day >= ?1 GROUP BY day', from30),
+    q("SELECT date(created_at,'+330 minutes') AS day, COUNT(*) AS n FROM leads WHERE created_at >= datetime(?1,'-330 minutes') GROUP BY day", from30),
+    q("SELECT COUNT(DISTINCT visitor) AS n FROM pageviews WHERE last_seen > datetime('now','-75 seconds')"),
+    q('SELECT COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors FROM pageviews WHERE day = ?1', today),
+    q('SELECT path, COUNT(*) AS views FROM pageviews WHERE day >= ?1 GROUP BY path ORDER BY views DESC LIMIT 5', from30),
   ]);
-  const { results: recent } = await env.DB.prepare('SELECT id, ref, created_at, name, need, status FROM leads ORDER BY id DESC LIMIT 6').all();
-  const { results: months } = await env.DB.prepare(
-    "SELECT strftime('%Y-%m', created_at) AS m, COUNT(*) AS n, SUM(status='won') AS won FROM leads WHERE created_at >= date('now','start of month','-5 months') GROUP BY m ORDER BY m"
+  const one = (i) => r[i].results[0] || {};
+  const all = (i) => r[i].results;
+  return {
+    leads: one(0), clients: one(1), money: one(2), overdue: one(3), recent: all(4), due: all(5),
+    traffic: { series: fillDays(from30, 30, all(6), all(7)), live: one(8).n || 0, today: one(9), pages: all(10) },
+  };
+}
+
+// Visitor analytics for the last `days` days (IST), compared with the period before.
+async function analytics(env, days) {
+  const start = istDay(new Date(Date.now() - (days - 1) * 864e5));
+  const prev = istDay(new Date(Date.now() - (2 * days - 1) * 864e5));
+  const q = (sql, ...a) => env.DB.prepare(sql).bind(...a);
+  const sessions = (cond) => `SELECT COUNT(*) AS sessions, COALESCE(SUM(v = 1),0) AS bounced, COALESCE(AVG(sec),0) AS avg_sec FROM
+      (SELECT session, COUNT(*) AS v, SUM(seconds) AS sec FROM pageviews WHERE ${cond} GROUP BY session)`;
+  const top = (col, limit = 8) => q(`SELECT ${col} AS k, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors FROM pageviews WHERE day >= ?1 GROUP BY k ORDER BY visitors DESC, views DESC LIMIT ${limit}`, start);
+  const r = await env.DB.batch([
+    q('SELECT day, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors FROM pageviews WHERE day >= ?1 GROUP BY day', start),
+    q("SELECT date(created_at,'+330 minutes') AS day, COUNT(*) AS n FROM leads WHERE created_at >= datetime(?1,'-330 minutes') GROUP BY day", start),
+    q(sessions('day >= ?1'), start),
+    q(sessions('day >= ?1 AND day < ?2'), prev, start),
+    q('SELECT COUNT(*) AS views, (SELECT COALESCE(SUM(c),0) FROM (SELECT COUNT(DISTINCT visitor) AS c FROM pageviews WHERE day >= ?1 AND day < ?2 GROUP BY day)) AS visitors FROM pageviews WHERE day >= ?1 AND day < ?2', prev, start),
+    q("SELECT COUNT(*) AS n FROM leads WHERE created_at >= datetime(?1,'-330 minutes') AND created_at < datetime(?2,'-330 minutes')", prev, start),
+    top('path'),
+    top("COALESCE(source, ref, 'Direct')"),
+    top("COALESCE(country, '??')"),
+    top("COALESCE(city, 'Unknown')"),
+    top('device', 3),
+    top('browser', 6),
+    top('os', 6),
+    q('SELECT name, COUNT(*) AS n FROM events WHERE day >= ?1 GROUP BY name', start),
+    q('SELECT name, COUNT(*) AS n FROM events WHERE day >= ?1 AND day < ?2 GROUP BY name', prev, start),
+  ]);
+  const all = (i) => r[i].results;
+  const series = fillDays(start, days, all(0), all(1));
+  const cur = r[2].results[0];
+  const was = r[3].results[0];
+  return {
+    days, start, series, live: (await live(env)),
+    totals: {
+      visitors: series.reduce((a, d) => a + d.visitors, 0), views: series.reduce((a, d) => a + d.views, 0),
+      leads: series.reduce((a, d) => a + d.leads, 0), sessions: cur.sessions, bounced: cur.bounced, avg_sec: Math.round(cur.avg_sec),
+    },
+    previous: { visitors: r[4].results[0].visitors, views: r[4].results[0].views, leads: r[5].results[0].n, sessions: was.sessions, bounced: was.bounced, avg_sec: Math.round(was.avg_sec) },
+    pages: all(6), sources: all(7), countries: all(8), cities: all(9), devices: all(10), browsers: all(11), os: all(12),
+    events: Object.fromEntries(all(13).map((e) => [e.name, e.n])), eventsPrev: Object.fromEntries(all(14).map((e) => [e.name, e.n])),
+  };
+}
+
+// Who is on the site right now (seen in the last 75 seconds) and what they are reading.
+async function live(env) {
+  const { results } = await env.DB.prepare(
+    `SELECT path, country, city, device, browser, seconds, created_at, COALESCE(source, ref, 'Direct') AS src, visitor FROM pageviews
+     WHERE last_seen > datetime('now','-75 seconds') ORDER BY last_seen DESC LIMIT 100`
   ).all();
-  const { results: due } = await env.DB.prepare(
-    "SELECT i.id, i.number, i.due_date, i.amount_paise, c.id AS client_id, c.name AS client_name FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.status = 'sent' ORDER BY i.due_date LIMIT 5"
-  ).all();
-  return { leads, clients, money, overdue, recent, months, due };
+  const seen = new Set();
+  const people = [];
+  for (const p of results) { if (seen.has(p.visitor)) continue; seen.add(p.visitor); const { visitor, ...rest } = p; people.push(rest); }
+  return { count: people.length, people: people.slice(0, 25) };
+}
+
+// One row per day, including days with no visits, so the chart has no gaps.
+function fillDays(start, days, traffic, leads) {
+  const t = Object.fromEntries(traffic.map((d) => [d.day, d]));
+  const l = Object.fromEntries(leads.map((d) => [d.day, d.n]));
+  const out = [];
+  for (let i = 0; i < days; i++) {
+    const day = istDay(new Date(Date.parse(start + 'T00:00:00Z') - 330 * 60000 + i * 864e5 + 60000));
+    out.push({ day, visitors: t[day]?.visitors || 0, views: t[day]?.views || 0, leads: l[day] || 0 });
+  }
+  return out;
 }
 
 function clientFields(b, creating) {

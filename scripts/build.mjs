@@ -190,7 +190,7 @@ function contactBlock() {
       <div class="hp" aria-hidden="true"><label for="f-web">Leave empty</label><input id="f-web" name="website" tabindex="-1" autocomplete="off"></div>
       ${SITE.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${SITE.turnstileSiteKey}"></div>` : ''}
       <div class="form-error" role="alert"></div>
-      <button class="btn btn--lg btn--block" type="submit">Send my request <span class="arr" aria-hidden="true">→</span></button>
+      <button class="btn btn--lg btn--block" type="submit">Send my request</button>
       <p class="legal">Free and without obligation. By sending this you agree to the <a href="/privacy/">privacy policy</a>.</p>
     </form>
   </div>
@@ -205,13 +205,15 @@ function contactBlock() {
     <form method="dialog"><button class="btn btn--block" type="submit">Done</button></form>
   </div>
 </dialog>
-<div class="dock" id="dock" aria-hidden="true"><a class="btn btn--block" href="#contact" tabindex="-1">Get a free quote <span class="arr">→</span></a></div>`;
+<div class="dock" id="dock" aria-hidden="true"><a class="btn btn--block" href="#contact" tabindex="-1">Get a free quote</a></div>`;
 }
 
 const FAQ = [
   ['How long does it take?', 'A one-page site takes 2–3 days. A site with 5–8 pages takes about a week. Larger sites take 2–3 weeks. You get a preview link to check on your phone before anything goes live.'],
   ['What’s the difference between the two options?', 'With the one-time build I make the site and hand everything over — domain, code and logins. You own it and run it. With the managed plan I also host it, keep it updated and backed up, make your changes and send you a short monthly report.'],
   ['Are there any other costs?', 'Only the domain name, usually ₹500–1,200 a year, registered in your name. Hosting is on Cloudflare, which is free for most sites. No hidden charges.'],
+  ['Will my business show up in ChatGPT or Google’s AI answers?', 'AI assistants quote websites that clearly say who you are, what you offer, where and for how much. Every site I build has that written plainly, with structured data and an llms.txt file AI tools can read. No one can guarantee a mention, but you give them the right facts to work with.'],
+  ['How do I know you won’t disappear with my money?', 'You pay 50% to start and the rest only after you’ve seen and approved the design on a preview link. Your domain is registered in your name from day one, and you get a proper invoice for every payment.'],
   ['Will my business show up on Google?', 'Every site is set up to be found: proper page titles, a sitemap, structured data, Google Search Console, and help with your Google Business Profile. Nobody can honestly promise the #1 spot, but nothing technical will hold you back.'],
   ['I don’t know anything about websites. Is that a problem?', 'Not at all. You tell me about your business in plain words; I handle everything technical. On the managed plan you never have to log in to anything.'],
   ['Can you redo my existing website?', 'Yes. I can rebuild an old, slow or broken site and move it to fast free hosting, keeping your domain and Google ranking. Send me the link and I’ll tell you what needs fixing.'],
@@ -229,24 +231,28 @@ const home = `
       <h1>Your business deserves a website that <em>brings in customers.</em></h1>
       <p class="lede">A fast, professional website that shows up on Google and turns visitors into calls and WhatsApp messages. I build it for you — and if you like, I look after it every month so you never have to think about it.</p>
       <div class="actions">
-        <a class="btn btn--lg" href="#contact">Get a free quote <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn--lg" href="#contact">Get a free quote</a>
         <a class="btn btn--lg btn--ghost" href="#prices">See prices</a>
       </div>
       <ul class="reassure"><li>Fixed price from ₹4,999</li><li>See the design before paying in full</li><li>Live in about a week</li></ul>
     </div>
-    <aside class="slip" aria-label="Example estimate for a starter website">
-      <div class="slip-head"><b>Starter website</b><span>Example estimate</span></div>
-      <ul>
-        <li><span>Design for phone and computer</span><span>included</span></li>
-        <li><span>Your services, prices and photos</span><span>included</span></li>
-        <li><span>WhatsApp and call buttons</span><span>included</span></li>
-        <li><span>Google Maps and opening hours</span><span>included</span></li>
-        <li><span>Enquiry form to your email</span><span>included</span></li>
-        <li><span>Hosting</span><span>₹0 / month</span></li>
-      </ul>
-      <div class="slip-total"><span>One-time total</span><strong>₹4,999</strong></div>
-      <small>Domain name extra (about ₹600 a year). Ready in 2–3 days.</small>
-    </aside>
+    <div class="stage" aria-hidden="true">
+      <div class="scene">
+        <div class="phone">
+          <div class="screen">
+            <div class="s-top"><i></i><i></i><i></i></div>
+            <div class="s-hero"><b>Your business</b><span>Open today · 10 am – 8 pm</span></div>
+            <div class="s-btns"><span>Call</span><span class="s-wa">WhatsApp</span></div>
+            <div class="s-card"><i></i><i></i><i></i></div>
+            <div class="s-card s-card--b"><i></i><i></i></div>
+            <div class="s-map"><span></span></div>
+          </div>
+        </div>
+        <div class="float f-search"><small>yourbusiness.in</small><b>Your Business — near you</b><span><i>★★★★★</i> 4.9 · Open now</span></div>
+        <div class="float f-lead"><span class="dot"></span><div><b>New enquiry</b><small>Priya wants a quote · just now</small></div></div>
+        <div class="float f-price"><small>One-time build</small><b>₹4,999</b><small>Live in about a week</small></div>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -263,12 +269,14 @@ const home = `
 
 <section class="sec" aria-labelledby="does-h">
   <div class="wrap">
-    <div class="head"><p class="label">What it does for you</p><h2 id="does-h">A website works for your business even when you don’t</h2><p>Most customers check online before they call, visit or buy. Here’s what a good website changes.</p></div>
+    <div class="head"><p class="label">What it does for you</p><h2 id="does-h">A website works for your business even when you don’t</h2><p>Nearly half of people in India who buy in a shop look it up online first (BCG, 2026). If they can’t find you, they find someone else. Here’s what a good website changes.</p></div>
     <div class="outcomes">
-      <article><span class="num">01</span><h3>People find you on Google</h3><p>When someone nearby searches for what you offer, your business shows up with your own page — not just a listing.</p></article>
-      <article><span class="num">02</span><h3>You look established</h3><p>A clean, fast site with your work, prices and reviews makes people trust you before they’ve met you.</p></article>
-      <article><span class="num">03</span><h3>Enquiries come in 24/7</h3><p>Call, WhatsApp and enquiry buttons on every page. Every message lands in your inbox, even at midnight.</p></article>
-      <article><span class="num">04</span><h3>Fewer repeat questions</h3><p>Timings, location, prices and services are all written down, so you spend less time answering the same calls.</p></article>
+      <article><h3>People find you on Google</h3><p>When someone nearby searches for what you offer, your business shows up with your own page — not just a listing.</p></article>
+      <article><h3>You look established</h3><p>A clean, fast site with your work, prices and reviews makes people trust you before they’ve met you.</p></article>
+      <article><h3>Enquiries come in 24/7</h3><p>Call, WhatsApp and enquiry buttons on every page. Every message lands in your inbox, even at midnight.</p></article>
+      <article><h3>Fewer repeat questions</h3><p>Timings, location, prices and services are all written down, so you spend less time answering the same calls.</p></article>
+      <article><h3>Named in AI answers</h3><p>More people now ask Google’s AI, ChatGPT or Gemini “who does this near me?”. Clear pages with your services and prices give them something accurate to quote.</p></article>
+      <article><h3>Your Google Maps listing works harder</h3><p>Your Business Profile links to a real website with photos, prices and a form — so people who find you on Maps can act straight away.</p></article>
     </div>
   </div>
 </section>
@@ -335,7 +343,7 @@ const home = `
         <tr><td class="pkg">Advanced</td><td data-k="What you get" class="muted">15+ pages, product catalogue, online payments, two languages, enquiry dashboard</td><td data-k="One-time build" class="amt">₹49,999<small>+</small></td><td data-k="Fully managed" class="amt">₹4,999<small> / month</small></td></tr>
       </tbody>
     </table>
-    <p class="fine">Managed plans have a one-time setup fee: Starter ₹1,999, Business ₹4,999, Advanced quoted. Pay yearly and get two months free. GST extra where applicable.</p>
+    <p class="fine">For comparison: quotes for a basic business website in India commonly start around ₹15,000. Managed plans have a one-time setup fee: Starter ₹1,999, Business ₹4,999, Advanced quoted. Pay yearly and get two months free. GST extra where applicable.</p>
   </div>
 </section>
 
@@ -378,7 +386,7 @@ const home = `
 <section class="band">
   <div class="wrap">
     <div><h2>Most websites are live in <em>about a week.</em></h2><p>Tell me about your business today — the quote is free.</p></div>
-    <a class="btn btn--lg btn--light" href="#contact">Get a free quote <span class="arr" aria-hidden="true">→</span></a>
+    <a class="btn btn--lg btn--light" href="#contact">Get a free quote</a>
   </div>
 </section>
 ${contactBlock()}`;
@@ -394,7 +402,8 @@ const privacy = `
     <ul>
       <li>What you type into the enquiry form: name and phone, and optionally email, business name, city and message.</li>
       <li>A one-way scrambled (hashed) version of your IP address, only to stop spam. The IP itself is never stored.</li>
-      <li>Anonymous page-view counts from Cloudflare Web Analytics. No cookies, no ad tracking.</li>
+      <li>Simple visit statistics, kept on this site’s own database: which page was opened, the website you came from, your country and city (from Cloudflare, not GPS), phone or computer, browser, time on page, and clicks on the call, WhatsApp, email and quote buttons.</li>
+      <li>No cookies and no ad tracking. Visits are grouped with a one-way scrambled code made from your IP address and browser that changes every day, so you can’t be followed from one day to the next. If your browser sends “Do Not Track” or “Global Privacy Control”, nothing is counted. Visit statistics are deleted after about 13 months.</li>
     </ul>
     <h2>How it’s used</h2>
     <ul>
