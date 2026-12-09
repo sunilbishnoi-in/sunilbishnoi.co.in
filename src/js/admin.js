@@ -19,7 +19,7 @@ function h(tag, props = {}, ...kids) {
     else if (k === 'style') el.style.cssText = v; // CSSOM, allowed by the CSP (no inline style attributes)
     else el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   return el;
 }
 

@@ -59,7 +59,12 @@ export async function onRequestPost({ request, env, waitUntil }) {
     const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM leads WHERE ip_hash = ?1 AND created_at > datetime('now','-10 minutes')").bind(ipH).first('n');
     if (recent >= PER_IP_10MIN) return json({ ok: false, error: 'Too many requests. Please try again in a few minutes.' }, 429);
 
-    const dup = await env.DB.prepare("SELECT ref FROM leads WHERE phone_digits = ?1 AND created_at > datetime('now','-30 minutes') ORDER BY id DESC LIMIT 1").bind(lead.phoneDigits).first('ref');
+    // Only an accidental double submit (same phone AND same answers within 2 minutes) is merged.
+    // Any real new enquiry, even from the same number, is saved and emailed.
+    const dup = await env.DB.prepare(
+      `SELECT ref FROM leads WHERE phone_digits = ?1 AND created_at > datetime('now','-2 minutes')
+         AND email IS ?2 AND need = ?3 AND plan = ?4 AND message IS ?5 ORDER BY id DESC LIMIT 1`
+    ).bind(lead.phoneDigits, lead.email || null, lead.need, lead.plan, lead.message || null).first('ref');
     if (dup) return json({ ok: true, ref: dup, duplicate: true });
 
     const row = await env.DB.prepare(
