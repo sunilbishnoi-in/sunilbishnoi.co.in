@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS leads (
   email        TEXT    CHECK (email IS NULL OR (length(email) <= 120 AND email LIKE '%_@_%._%')),
   business     TEXT    CHECK (business IS NULL OR length(business) <= 120),
   city         TEXT    CHECK (city IS NULL OR length(city) <= 60),
-  need         TEXT    NOT NULL CHECK (need IN ('new','redo','shop','care','unsure')),
+  need         TEXT    NOT NULL CHECK (need IN ('new','redo','shop','care','system','unsure')),
   plan         TEXT    NOT NULL DEFAULT 'not-sure' CHECK (plan IN ('not-sure','build','managed')),
   message      TEXT    CHECK (message IS NULL OR length(message) <= 2000),
   page         TEXT    NOT NULL DEFAULT '/' CHECK (length(page) <= 120),
@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS leads (
   status       TEXT    NOT NULL DEFAULT 'new' CHECK (status IN ('new','contacted','quoted','won','lost')),
   mail_status  TEXT    NOT NULL DEFAULT 'pending' CHECK (mail_status IN ('pending','skipped','alert-sent','both-sent','failed')),
   mail_error   TEXT    CHECK (mail_error IS NULL OR length(mail_error) <= 500),
-  client_id    INTEGER REFERENCES clients(id) ON DELETE SET NULL
+  client_id    INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+  terms_version TEXT CHECK (terms_version IS NULL OR length(terms_version) <= 10)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_leads_ip_time     ON leads (ip_hash, created_at);
 CREATE INDEX IF NOT EXISTS idx_leads_phone_time  ON leads (phone_digits, created_at);
@@ -71,6 +72,8 @@ CREATE TABLE IF NOT EXISTS invoices (
   status       TEXT    NOT NULL DEFAULT 'sent' CHECK (status IN ('draft','sent','paid','cancelled')),
   paid_on      TEXT    CHECK (paid_on IS NULL OR paid_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
   method       TEXT    CHECK (method IS NULL OR method IN ('upi','bank','cash','card','other')),
+  emailed_at   TEXT,
+  emailed_to   TEXT    CHECK (emailed_to IS NULL OR length(emailed_to) <= 120),
   UNIQUE (client_id, period)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_invoices_status_due ON invoices (status, due_date);
@@ -166,3 +169,10 @@ CREATE INDEX IF NOT EXISTS idx_events_day ON events (day, name);
 -- Sessions: only refresh last_seen_at occasionally (cheaper reads).
 CREATE INDEX IF NOT EXISTS idx_sessions_exp ON admin_sessions (expires_at);
 CREATE INDEX IF NOT EXISTS idx_leads_created ON leads (created_at);
+
+-- Owner-editable settings (see lib/settings.js)
+CREATE TABLE IF NOT EXISTS settings (
+  key        TEXT PRIMARY KEY CHECK (length(key) BETWEEN 1 AND 40 AND key NOT GLOB '*[^a-z_]*'),
+  value      TEXT NOT NULL CHECK (length(value) <= 500),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+) STRICT;

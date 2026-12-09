@@ -11,13 +11,15 @@
 //   TURNSTILE_SECRET * when set, a Turnstile token is required
 
 import { sendLeadEmails } from '../../lib/emails.js';
+import { cachedSettings } from '../../lib/settings.js';
 import { json, clean, ipHash, sameOrigin, readJson } from '../../lib/http.js';
 import { istDateTime } from '../../lib/time.js';
 
-const NEEDS = new Set(['new', 'redo', 'shop', 'care', 'unsure']);
+const NEEDS = new Set(['new', 'redo', 'shop', 'care', 'system', 'unsure']);
 const PLANS = new Set(['not-sure', 'build', 'managed']);
 const MAX = { name: 80, phone: 20, email: 120, business: 120, city: 60, need: 10, plan: 20, message: 2000, page: 120 };
 const PER_IP_10MIN = 5;
+const TERMS_VERSION = '2026-12'; // which Terms of Service the visitor accepted
 const NAME_RE = /^[\p{L}\p{M}][\p{L}\p{M} .'-]{1,79}$/u;
 const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[a-z]{2,}$/i;
 
@@ -42,6 +44,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
   if (!/^\d{10,13}$/.test(lead.phoneDigits)) return json({ ok: false, error: 'Please enter a 10-digit mobile number.', field: 'phone' }, 422);
   if (lead.email && !EMAIL_RE.test(lead.email)) return json({ ok: false, error: 'That email doesn’t look right.', field: 'email' }, 422);
   if (!NEEDS.has(lead.need)) return json({ ok: false, error: 'Please choose what you need.', field: 'need' }, 422);
+  if (body.agree !== 'yes' && body.agree !== true) return json({ ok: false, error: 'Please accept the Terms of Service and Privacy Policy to continue.', field: 'agree' }, 422);
   if (!PLANS.has(lead.plan)) lead.plan = 'not-sure';
   if (!lead.page.startsWith('/')) lead.page = '/';
 
@@ -68,10 +71,10 @@ export async function onRequestPost({ request, env, waitUntil }) {
     if (dup) return json({ ok: true, ref: dup, duplicate: true });
 
     const row = await env.DB.prepare(
-      `INSERT INTO leads (name, phone, phone_digits, email, business, city, need, plan, message, page, ip_hash, country)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) RETURNING id, created_at`
+      `INSERT INTO leads (name, phone, phone_digits, email, business, city, need, plan, message, page, ip_hash, country, terms_version)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) RETURNING id, created_at`
     ).bind(lead.name, lead.phone, lead.phoneDigits, lead.email || null, lead.business || null, lead.city || null,
-      lead.need, lead.plan, lead.message || null, lead.page, ipH, request.cf?.country || null).first();
+      lead.need, lead.plan, lead.message || null, lead.page, ipH, request.cf?.country || null, TERMS_VERSION).first();
 
     const ref = `SB-${row.created_at.slice(2, 4)}${row.created_at.slice(5, 7)}-${String(row.id).padStart(4, '0')}`;
     await env.DB.prepare('UPDATE leads SET ref = ?1 WHERE id = ?2').bind(ref, row.id).run();
@@ -86,7 +89,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
 export const onRequest = () => json({ ok: false, error: 'Method not allowed.' }, 405);
 
 async function afterSave(env, lead, host) {
-  const { status, error } = await sendLeadEmails(env, lead, host);
+  const st = await cachedSettings(env).catch(() => ({}));
+  const { status, error } = await sendLeadEmails(env, lead, host, { alertEmail: st.alert_email, sendAck: st.send_ack !== '0' });
   if (error) console.error('lead: email problem', lead.ref, error);
   await env.DB.prepare('UPDATE leads SET mail_status = ?1, mail_error = ?2 WHERE id = ?3').bind(status, error, lead.id).run();
   await env.DB.prepare("DELETE FROM leads WHERE status IN ('new','contacted','quoted','lost') AND client_id IS NULL AND created_at < datetime('now','-12 months')").run();

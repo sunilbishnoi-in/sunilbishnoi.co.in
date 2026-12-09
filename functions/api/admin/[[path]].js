@@ -1,10 +1,11 @@
 // /api/admin/* — admin panel API. Every route except /login needs a valid session.
 // Safety: same-origin check on writes, HttpOnly SameSite=Strict session cookie, parameterised SQL only,
 // allow-listed fields and values, audit log for every change.
-import { json, clean, ipHash, sameOrigin, readJson, HttpError } from '../../../lib/http.js';
+import { json, clean, ipHash, sameOrigin, crossSite, readJson, HttpError } from '../../../lib/http.js';
 import { login, currentUser, sessionCookie, clearCookie, changePassword, requestPasswordReset, resetPassword } from '../../../lib/auth.js';
 import { istDateTime, istDay } from '../../../lib/time.js';
-import { passwordReset, testEmail, sendZepto, sendLeadEmails } from '../../../lib/emails.js';
+import { passwordReset, testEmail, sendZepto, sendLeadEmails, invoiceEmail } from '../../../lib/emails.js';
+import { readSettings, validate as validateSettings, forgetCachedSettings } from '../../../lib/settings.js';
 
 const OWNER_EMAIL = 'contact@sunilbishnoi.co.in';
 const mailReady = (env) => !!(env.ZEPTOMAIL_TOKEN && env.MAIL_FROM);
@@ -21,7 +22,8 @@ export async function onRequest(ctx) {
   try {
     if (!env.DB || !env.IP_SALT) throw new HttpError(503, 'Server not configured (DB / IP_SALT).');
     const method = request.method;
-    if (method !== 'GET' && !sameOrigin(request)) throw new HttpError(403, 'Forbidden.');
+    if (crossSite(request) || (method !== 'GET' && !sameOrigin(request))) throw new HttpError(403, 'Forbidden.');
+    if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw new HttpError(405, 'Method not allowed.');
     const parts = (ctx.params.path || []).map(String);
     const route = `${method} /${parts.map((p) => (/^\d+$/.test(p) ? ':id' : p)).join('/')}`;
     const id = Number(parts.find((p) => /^\d+$/.test(p)) || 0);
@@ -50,7 +52,16 @@ export async function onRequest(ctx) {
       return json({ ok: true });
     }
 
-    const session = await currentUser(request, env);
+    // Reads: check the session and run the queries at the same time (one database round trip instead of two).
+    // Nothing is sent back unless the session is valid.
+    const sessionP = currentUser(request, env);
+    if (method === 'GET' && READS.has(route)) {
+      const [session, out] = await Promise.all([sessionP, read(route, id, request, env).then((v) => ({ v }), (e) => ({ e }))]);
+      if (!session) throw new HttpError(401, 'Please log in.');
+      if (out.e) throw out.e;
+      return json({ ok: true, email: session.user.email, ...out.v });
+    }
+    const session = await sessionP;
     if (!session) throw new HttpError(401, 'Please log in.');
     const u = session.user;
     const audit = (action, entity, entityId, detail) =>
@@ -58,26 +69,54 @@ export async function onRequest(ctx) {
         .bind(u.id, action, entity, entityId ?? null, detail ? String(detail).slice(0, 500) : null).run();
 
     switch (route) {
-      case 'GET /me': return json({ ok: true, email: u.email });
       case 'POST /logout':
         await env.DB.prepare('DELETE FROM admin_sessions WHERE token_hash = ?1').bind(session.tokenHash).run();
         return json({ ok: true }, 200, { 'Set-Cookie': clearCookie() });
       case 'POST /password': {
         const b = await readJson(request);
-        await changePassword(env, u.id, String(b.current || ''), String(b.next || ''));
-        await env.DB.prepare('DELETE FROM admin_sessions WHERE user_id = ?1 AND token_hash != ?2').bind(u.id, session.tokenHash).run();
+        const current = String(b.current || ''), next = String(b.next || '');
+        if (!current) throw new HttpError(400, 'Enter your current password.');
+        if (next === current) throw new HttpError(400, 'The new password must be different from the current one.');
+        if (next.toLowerCase().includes(u.email.split('@')[0].toLowerCase())) throw new HttpError(400, 'Don’t use your email name inside the password.');
+        // Guessing the current password from a stolen session is capped like the login: 5 wrong tries per 15 minutes.
+        const ipH = await ipHash(request, env);
+        const fails = await env.DB.prepare("SELECT COUNT(*) AS n FROM login_attempts WHERE ip_hash = ?1 AND ok = 0 AND created_at > datetime('now','-15 minutes')").bind(ipH).first('n');
+        if (fails >= 5) throw new HttpError(429, 'Too many wrong passwords. Try again in 15 minutes.');
+        try { await changePassword(env, u.id, current, next); } catch (e) {
+          if (/wrong/i.test(e.message)) await env.DB.prepare('INSERT INTO login_attempts (ip_hash, ok) VALUES (?1, 0)').bind(ipH).run();
+          throw e;
+        }
+        const out = await env.DB.prepare('DELETE FROM admin_sessions WHERE user_id = ?1 AND token_hash != ?2').bind(u.id, session.tokenHash).run();
         await audit('password.change', 'user', u.id);
-        return json({ ok: true });
+        return json({ ok: true, loggedOut: out.meta.changes });
       }
-      case 'GET /dashboard': return json({ ok: true, email: u.email, ...(await dashboard(env)), mail: mailReady(env) });
-      case 'GET /analytics': {
-        const days = [7, 30, 90].includes(Number(new URL(request.url).searchParams.get('days'))) ? Number(new URL(request.url).searchParams.get('days')) : 30;
-        return json({ ok: true, email: u.email, ...(await analytics(env, days)) });
+      case 'GET /sessions': {
+        const { results } = await env.DB.prepare(
+          "SELECT token_hash, created_at, last_seen_at, user_agent FROM admin_sessions WHERE user_id = ?1 AND expires_at > datetime('now') ORDER BY last_seen_at DESC"
+        ).bind(u.id).all();
+        return json({ ok: true, email: u.email, sessions: results.map((r) => ({ current: r.token_hash === session.tokenHash, created_at: r.created_at, last_seen_at: r.last_seen_at, device: deviceName(r.user_agent) })) });
       }
-      case 'GET /live': return json({ ok: true, ...(await live(env)) });
+      case 'POST /sessions/logout-others': {
+        const out = await env.DB.prepare('DELETE FROM admin_sessions WHERE user_id = ?1 AND token_hash != ?2').bind(u.id, session.tokenHash).run();
+        await audit('session.logout_others', 'user', u.id, `${out.meta.changes} device(s)`);
+        return json({ ok: true, loggedOut: out.meta.changes });
+      }
+      case 'PUT /settings': {
+        const b = await readJson(request, 16 * 1024);
+        const vals = validateSettings(b);
+        const keys = Object.keys(vals);
+        if (!keys.length) throw new HttpError(400, 'Nothing to save.');
+        await env.DB.batch(keys.map((k) => env.DB.prepare(
+          "INSERT INTO settings (key, value, updated_at) VALUES (?1, ?2, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+        ).bind(k, vals[k])));
+        await forgetCachedSettings();
+        await audit('settings.update', null, null, keys.join(', '));
+        return json({ ok: true, settings: await readSettings(env) });
+      }
       case 'POST /test-email': {
         if (!mailReady(env)) throw new HttpError(400, 'ZEPTOMAIL_TOKEN or MAIL_FROM is missing in Cloudflare → Settings → Variables. Redeploy after adding them.');
-        const to = env.LEAD_NOTIFY_TO || OWNER_EMAIL;
+        const st = await readSettings(env);
+        const to = st.alert_email || env.LEAD_NOTIFY_TO || OWNER_EMAIL;
         const m = testEmail(to);
         try {
           await sendZepto(env, { to, subject: m.subject, html: m.html, text: m.text });
@@ -90,7 +129,8 @@ export async function onRequest(ctx) {
         const l = await env.DB.prepare('SELECT * FROM leads WHERE id = ?1').bind(id).first();
         if (!l) throw new HttpError(404, 'Not found.');
         const lead = { ...l, receivedAt: istDateTime(l.created_at) + ' IST' };
-        const { status, error } = await sendLeadEmails(env, lead, new URL(request.url).host);
+        const st = await readSettings(env);
+        const { status, error } = await sendLeadEmails(env, lead, new URL(request.url).host, { alertEmail: st.alert_email, sendAck: st.send_ack !== '0' });
         await env.DB.prepare('UPDATE leads SET mail_status = ?1, mail_error = ?2 WHERE id = ?3').bind(status, error, id).run();
         await audit('lead.resend', 'lead', id, status);
         if (error) throw new HttpError(502, error.slice(0, 300));
@@ -98,27 +138,6 @@ export async function onRequest(ctx) {
       }
 
       // ---- leads ----
-      case 'GET /leads': {
-        const url = new URL(request.url);
-        const status = url.searchParams.get('status');
-        const q = clean(url.searchParams.get('q'), 60);
-        const where = [];
-        const args = [];
-        if (LEAD_STATUS.includes(status)) { args.push(status); where.push(`status = ?${args.length}`); }
-        if (q) { args.push(`%${q.replace(/[%_]/g, '')}%`); where.push(`(name LIKE ?${args.length} OR phone LIKE ?${args.length} OR business LIKE ?${args.length} OR city LIKE ?${args.length} OR ref LIKE ?${args.length})`); }
-        const { results } = await env.DB.prepare(
-          `SELECT id, ref, created_at, name, phone, business, city, need, plan, status, mail_status FROM leads
-           ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT 200`
-        ).bind(...args).all();
-        const { results: counts } = await env.DB.prepare('SELECT status, COUNT(*) AS n FROM leads GROUP BY status').all();
-        return json({ ok: true, leads: results, counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) });
-      }
-      case 'GET /leads/:id': {
-        const lead = await env.DB.prepare('SELECT id, ref, created_at, updated_at, name, phone, email, business, city, need, plan, message, page, country, status, mail_status, mail_error, client_id FROM leads WHERE id = ?1').bind(id).first();
-        if (!lead) throw new HttpError(404, 'Not found.');
-        const { results: notes } = await env.DB.prepare('SELECT n.id, n.created_at, n.body, a.email AS author FROM lead_notes n LEFT JOIN admin_users a ON a.id = n.user_id WHERE lead_id = ?1 ORDER BY n.id DESC').bind(id).all();
-        return json({ ok: true, lead, notes });
-      }
       case 'PATCH /leads/:id': {
         const b = await readJson(request);
         if (!LEAD_STATUS.includes(b.status)) throw new HttpError(400, 'Invalid status.');
@@ -158,14 +177,6 @@ export async function onRequest(ctx) {
       }
 
       // ---- clients ----
-      case 'GET /clients': {
-        const { results } = await env.DB.prepare(
-          `SELECT c.id, c.name, c.business, c.phone, c.city, c.plan, c.stage, c.domain, c.monthly_fee_paise,
-             (SELECT COALESCE(SUM(amount_paise),0) FROM invoices i WHERE i.client_id = c.id AND i.status = 'sent') AS due_paise
-           FROM clients c ORDER BY CASE c.stage WHEN 'cancelled' THEN 1 ELSE 0 END, c.id DESC LIMIT 500`
-        ).all();
-        return json({ ok: true, clients: results });
-      }
       case 'POST /clients': {
         const c = clientFields(await readJson(request), true);
         const r = await env.DB.prepare(
@@ -174,12 +185,6 @@ export async function onRequest(ctx) {
         ).bind(c.name, c.business, c.phone, c.email, c.city, c.plan, c.stage, c.domain, c.setup_fee_paise, c.monthly_fee_paise, c.billing_day, c.notes).first();
         await audit('client.create', 'client', r.id, c.name);
         return json({ ok: true, id: r.id });
-      }
-      case 'GET /clients/:id': {
-        const client = await env.DB.prepare('SELECT * FROM clients WHERE id = ?1').bind(id).first();
-        if (!client) throw new HttpError(404, 'Not found.');
-        const { results: invoices } = await env.DB.prepare('SELECT id, number, issue_date, due_date, description, amount_paise, status, paid_on, method FROM invoices WHERE client_id = ?1 ORDER BY id DESC').bind(id).all();
-        return json({ ok: true, client, invoices });
       }
       case 'PATCH /clients/:id': {
         const c = clientFields(await readJson(request), false);
@@ -192,19 +197,20 @@ export async function onRequest(ctx) {
         return json({ ok: true });
       }
 
-      // ---- invoices ----
-      case 'GET /invoices': {
-        const status = new URL(request.url).searchParams.get('status');
-        const overdue = status === 'overdue';
-        const { results } = await env.DB.prepare(
-          `SELECT i.id, i.number, i.issue_date, i.due_date, i.description, i.amount_paise, i.status, i.paid_on, i.method,
-             c.id AS client_id, c.name AS client_name, c.business AS client_business
-           FROM invoices i JOIN clients c ON c.id = i.client_id
-           ${overdue ? "WHERE i.status = 'sent' AND i.due_date < date('now')" : INV_STATUS.includes(status) ? 'WHERE i.status = ?1' : ''}
-           ORDER BY i.id DESC LIMIT 500`
-        ).bind(...(INV_STATUS.includes(status) && !overdue ? [status] : [])).all();
-        return json({ ok: true, invoices: results });
+      case 'DELETE /clients/:id': {
+        const c = await env.DB.prepare('SELECT name FROM clients WHERE id = ?1').bind(id).first();
+        if (!c) throw new HttpError(404, 'Not found.');
+        // Invoices belong to the client, so they go with it (in one transaction). Enquiries stay, unlinked.
+        const [inv] = await env.DB.batch([
+          env.DB.prepare('DELETE FROM invoices WHERE client_id = ?1').bind(id),
+          env.DB.prepare('UPDATE leads SET client_id = NULL WHERE client_id = ?1').bind(id),
+          env.DB.prepare('DELETE FROM clients WHERE id = ?1').bind(id),
+        ]);
+        await audit('client.delete', 'client', id, `${c.name} · ${inv.meta.changes} invoice(s)`);
+        return json({ ok: true, invoices: inv.meta.changes });
       }
+
+      // ---- invoices ----
       case 'POST /invoices': {
         const b = await readJson(request);
         const clientId = Number(b.client_id);
@@ -236,6 +242,34 @@ export async function onRequest(ctx) {
         await audit('invoice.monthly', 'invoice', null, `${due.length} created`);
         return json({ ok: true, created: due.length });
       }
+      case 'POST /invoices/:id/send': {
+        if (!mailReady(env)) throw new HttpError(400, 'Email is not set up yet (ZEPTOMAIL_TOKEN / MAIL_FROM in Cloudflare).');
+        const b = await readJson(request, 1024);
+        const to = clean(b.to, 120).toLowerCase();
+        if (!EMAIL_RE.test(to)) throw new HttpError(400, 'Enter the client’s email address.');
+        const [inv, st] = await Promise.all([invoiceRow(env, id), readSettings(env)]);
+        if (!inv) throw new HttpError(404, 'Not found.');
+        if (inv.status === 'cancelled') throw new HttpError(400, 'This invoice is cancelled. Change its status before emailing it.');
+        const owner = st.alert_email || env.LEAD_NOTIFY_TO || OWNER_EMAIL;
+        const m = invoiceEmail(inv, st, new URL(request.url).host);
+        try {
+          await sendZepto(env, { to, toName: inv.client_name, cc: st.invoice_cc_me === '1' && owner.toLowerCase() !== to ? owner : null, subject: m.subject, html: m.html, text: m.text, replyTo: { address: st.contact_email || owner, name: st.business_name } });
+        } catch (e) { throw new HttpError(502, `The email could not be sent: ${e.message.slice(0, 200)}`); }
+        await env.DB.batch([
+          env.DB.prepare("UPDATE invoices SET emailed_at = datetime('now'), emailed_to = ?1, status = CASE status WHEN 'draft' THEN 'sent' ELSE status END WHERE id = ?2").bind(to, id),
+          // Remember the address on the client if it had none.
+          env.DB.prepare("UPDATE clients SET email = ?1, updated_at = datetime('now') WHERE id = ?2 AND (email IS NULL OR email = '')").bind(to, inv.client_id),
+        ]);
+        await audit('invoice.email', 'invoice', id, `${inv.number} → ${to}`);
+        return json({ ok: true, to });
+      }
+      case 'DELETE /invoices/:id': {
+        const inv = await env.DB.prepare('SELECT number, amount_paise FROM invoices WHERE id = ?1').bind(id).first();
+        if (!inv) throw new HttpError(404, 'Not found.');
+        await env.DB.prepare('DELETE FROM invoices WHERE id = ?1').bind(id).run();
+        await audit('invoice.delete', 'invoice', id, `${inv.number} · ₹${inv.amount_paise / 100}`);
+        return json({ ok: true });
+      }
       case 'PATCH /invoices/:id': {
         const b = await readJson(request);
         if (!INV_STATUS.includes(b.status)) throw new HttpError(400, 'Invalid status.');
@@ -247,10 +281,6 @@ export async function onRequest(ctx) {
         return json({ ok: true });
       }
 
-      case 'GET /activity': {
-        const { results } = await env.DB.prepare('SELECT l.created_at, l.action, l.entity, l.entity_id, l.detail, a.email FROM audit_log l LEFT JOIN admin_users a ON a.id = l.user_id ORDER BY l.id DESC LIMIT 200').all();
-        return json({ ok: true, activity: results });
-      }
       default: throw new HttpError(404, 'Not found.');
     }
   } catch (e) {
@@ -259,6 +289,89 @@ export async function onRequest(ctx) {
     const msg = /CHECK constraint|UNIQUE constraint|FOREIGN KEY/.test(e?.message || '') ? 'That value isn’t allowed.' : 'Server error.';
     return json({ ok: false, error: msg }, msg === 'Server error.' ? 500 : 400);
   }
+}
+
+const READS = new Set(['GET /settings', 'GET /me', 'GET /dashboard', 'GET /analytics', 'GET /live', 'GET /leads', 'GET /leads/:id', 'GET /clients', 'GET /clients/:id', 'GET /invoices', 'GET /invoices/:id', 'GET /activity']);
+
+// Read-only routes. Called together with the session check; the result is only returned if the session is valid.
+async function read(route, id, request, env) {
+  const url = new URL(request.url);
+  switch (route) {
+    case 'GET /me': return {};
+    case 'GET /settings': return { settings: await readSettings(env), mail: mailReady(env) };
+    case 'GET /dashboard': return { ...(await dashboard(env)), mail: mailReady(env) };
+    case 'GET /analytics': {
+      const d = Number(url.searchParams.get('days'));
+      const days = [7, 30, 90].includes(d) ? d : 30;
+      // The heavy numbers change slowly: keep them for 60 seconds per data centre; "live now" is always fresh.
+      const hit = ANALYTICS_CACHE.get(days);
+      const base = hit && Date.now() - hit.at < 60_000 ? hit.v : await analytics(env, days);
+      if (base !== hit?.v) ANALYTICS_CACHE.set(days, { at: Date.now(), v: base });
+      return { ...base, live: await live(env) };
+    }
+    case 'GET /live': return live(env);
+    case 'GET /leads': {
+      const status = url.searchParams.get('status');
+      const q = clean(url.searchParams.get('q'), 60);
+      const where = [];
+      const args = [];
+      if (LEAD_STATUS.includes(status)) { args.push(status); where.push(`status = ?${args.length}`); }
+      if (q) { args.push(`%${q.replace(/[%_]/g, '')}%`); where.push(`(name LIKE ?${args.length} OR phone LIKE ?${args.length} OR business LIKE ?${args.length} OR city LIKE ?${args.length} OR ref LIKE ?${args.length})`); }
+      const [list, counts] = await env.DB.batch([
+        env.DB.prepare(`SELECT id, ref, created_at, name, phone, business, city, need, plan, status, mail_status FROM leads
+           ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT 200`).bind(...args),
+        env.DB.prepare('SELECT status, COUNT(*) AS n FROM leads GROUP BY status'),
+      ]);
+      return { leads: list.results, counts: Object.fromEntries(counts.results.map((c) => [c.status, c.n])) };
+    }
+    case 'GET /leads/:id': {
+      const [l, n] = await env.DB.batch([
+        env.DB.prepare('SELECT id, ref, created_at, updated_at, name, phone, email, business, city, need, plan, message, page, country, status, mail_status, mail_error, client_id FROM leads WHERE id = ?1').bind(id),
+        env.DB.prepare('SELECT n.id, n.created_at, n.body, a.email AS author FROM lead_notes n LEFT JOIN admin_users a ON a.id = n.user_id WHERE lead_id = ?1 ORDER BY n.id DESC').bind(id),
+      ]);
+      if (!l.results[0]) throw new HttpError(404, 'Not found.');
+      return { lead: l.results[0], notes: n.results };
+    }
+    case 'GET /clients': {
+      const { results } = await env.DB.prepare(
+        `SELECT c.id, c.name, c.business, c.phone, c.city, c.plan, c.stage, c.domain, c.monthly_fee_paise, c.created_at,
+           (SELECT COALESCE(SUM(amount_paise),0) FROM invoices i WHERE i.client_id = c.id AND i.status = 'sent') AS due_paise,
+           (SELECT COUNT(*) FROM invoices i WHERE i.client_id = c.id) AS invoice_count
+         FROM clients c ORDER BY CASE c.stage WHEN 'cancelled' THEN 1 ELSE 0 END, c.id DESC LIMIT 500`
+      ).all();
+      return { clients: results };
+    }
+    case 'GET /clients/:id': {
+      const [c, i] = await env.DB.batch([
+        env.DB.prepare('SELECT * FROM clients WHERE id = ?1').bind(id),
+        env.DB.prepare('SELECT id, number, issue_date, due_date, description, amount_paise, status, paid_on, method FROM invoices WHERE client_id = ?1 ORDER BY id DESC').bind(id),
+      ]);
+      if (!c.results[0]) throw new HttpError(404, 'Not found.');
+      return { client: c.results[0], invoices: i.results };
+    }
+    case 'GET /invoices': {
+      const status = url.searchParams.get('status');
+      const overdue = status === 'overdue';
+      const { results } = await env.DB.prepare(
+        `SELECT i.id, i.number, i.issue_date, i.due_date, i.description, i.amount_paise, i.status, i.paid_on, i.method, i.emailed_at,
+           c.id AS client_id, c.name AS client_name, c.business AS client_business
+         FROM invoices i JOIN clients c ON c.id = i.client_id
+         ${overdue ? "WHERE i.status = 'sent' AND i.due_date < date('now')" : INV_STATUS.includes(status) ? 'WHERE i.status = ?1' : ''}
+         ORDER BY i.id DESC LIMIT 500`
+      ).bind(...(INV_STATUS.includes(status) && !overdue ? [status] : [])).all();
+      return { invoices: results };
+    }
+    case 'GET /invoices/:id': {
+      const [inv, settings] = await Promise.all([invoiceRow(env, id), readSettings(env)]);
+      if (!inv) throw new HttpError(404, 'Not found.');
+      return { invoice: inv, settings, mail: mailReady(env) };
+    }
+    case 'GET /activity': {
+      const { results } = await env.DB.prepare('SELECT l.created_at, l.action, l.entity, l.entity_id, l.detail, a.email FROM audit_log l LEFT JOIN admin_users a ON a.id = l.user_id ORDER BY l.id DESC LIMIT 200').all();
+      return { activity: results };
+    }
+  }
+  throw new HttpError(404, 'Not found.');
 }
 
 async function doLogin(request, env) {
@@ -302,6 +415,21 @@ async function dashboard(env) {
 }
 
 // Visitor analytics for the last `days` days (IST), compared with the period before.
+const ANALYTICS_CACHE = new Map();
+const SEARCH = /google|bing|duckduckgo|yahoo|yandex|ecosia|baidu|brave/i;
+const SOCIAL = /facebook|instagram|whatsapp|t\.co|twitter|x\.com|linkedin|youtube|pinterest|reddit|telegram|threads/i;
+const AI = /chatgpt|openai|perplexity|gemini|claude|copilot/i;
+// Group sources into the few channels a business owner thinks in.
+function channels(rows) {
+  const out = { Search: 0, Social: 0, 'AI assistants': 0, 'Other websites': 0, Direct: 0 };
+  for (const r of rows) {
+    const k = String(r.k || '');
+    const c = k === 'Direct' ? 'Direct' : AI.test(k) ? 'AI assistants' : SEARCH.test(k) ? 'Search' : SOCIAL.test(k) ? 'Social' : 'Other websites';
+    out[c] += r.visitors;
+  }
+  return Object.entries(out).map(([k, visitors]) => ({ k, visitors, views: visitors })).filter((x) => x.visitors).sort((a, b) => b.visitors - a.visitors);
+}
+
 async function analytics(env, days) {
   const start = istDay(new Date(Date.now() - (days - 1) * 864e5));
   const prev = istDay(new Date(Date.now() - (2 * days - 1) * 864e5));
@@ -317,12 +445,19 @@ async function analytics(env, days) {
     q('SELECT COUNT(*) AS views, (SELECT COALESCE(SUM(c),0) FROM (SELECT COUNT(DISTINCT visitor) AS c FROM pageviews WHERE day >= ?1 AND day < ?2 GROUP BY day)) AS visitors FROM pageviews WHERE day >= ?1 AND day < ?2', prev, start),
     q("SELECT COUNT(*) AS n FROM leads WHERE created_at >= datetime(?1,'-330 minutes') AND created_at < datetime(?2,'-330 minutes')", prev, start),
     top('path'),
-    top("COALESCE(source, ref, 'Direct')"),
+    top("COALESCE(source, ref, 'Direct')", 40),
     top("COALESCE(country, '??')"),
     top("COALESCE(city, 'Unknown')"),
     top('device', 3),
     top('browser', 6),
     top('os', 6),
+    // Busiest times: visits by IST weekday (0 = Sunday) and hour.
+    q("SELECT CAST(strftime('%w', created_at, '+330 minutes') AS INTEGER) AS dow, CAST(strftime('%H', created_at, '+330 minutes') AS INTEGER) AS hr, COUNT(*) AS n FROM pageviews WHERE day >= ?1 GROUP BY dow, hr", start),
+    // How long people stayed on a page.
+    q(`SELECT CASE WHEN seconds < 10 THEN 0 WHEN seconds < 30 THEN 1 WHEN seconds < 60 THEN 2 WHEN seconds < 180 THEN 3 ELSE 4 END AS b, COUNT(*) AS n FROM pageviews WHERE day >= ?1 GROUP BY b`, start),
+    // Pages with average time, and first page of each visit.
+    q('SELECT path AS k, COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors, CAST(AVG(seconds) AS INTEGER) AS avg_sec FROM pageviews WHERE day >= ?1 GROUP BY path ORDER BY views DESC LIMIT 10', start),
+    q('SELECT AVG(v) AS pps FROM (SELECT COUNT(*) AS v FROM pageviews WHERE day >= ?1 GROUP BY session)', start),
     q('SELECT name, COUNT(*) AS n FROM events WHERE day >= ?1 GROUP BY name', start),
     q('SELECT name, COUNT(*) AS n FROM events WHERE day >= ?1 AND day < ?2 GROUP BY name', prev, start),
   ]);
@@ -331,14 +466,16 @@ async function analytics(env, days) {
   const cur = r[2].results[0];
   const was = r[3].results[0];
   return {
-    days, start, series, live: (await live(env)),
+    days, start, series,
     totals: {
       visitors: series.reduce((a, d) => a + d.visitors, 0), views: series.reduce((a, d) => a + d.views, 0),
       leads: series.reduce((a, d) => a + d.leads, 0), sessions: cur.sessions, bounced: cur.bounced, avg_sec: Math.round(cur.avg_sec),
     },
     previous: { visitors: r[4].results[0].visitors, views: r[4].results[0].views, leads: r[5].results[0].n, sessions: was.sessions, bounced: was.bounced, avg_sec: Math.round(was.avg_sec) },
+    hours: all(13), timeBuckets: all(14), pageTimes: all(15), pagesPerSession: Math.round((r[16].results[0]?.pps || 0) * 10) / 10,
+    channels: channels(all(7)),
     pages: all(6), sources: all(7), countries: all(8), cities: all(9), devices: all(10), browsers: all(11), os: all(12),
-    events: Object.fromEntries(all(13).map((e) => [e.name, e.n])), eventsPrev: Object.fromEntries(all(14).map((e) => [e.name, e.n])),
+    events: Object.fromEntries(all(17).map((e) => [e.name, e.n])), eventsPrev: Object.fromEntries(all(18).map((e) => [e.name, e.n])),
   };
 }
 
@@ -405,4 +542,21 @@ function toCsv(rows) {
     return `"${s.replace(/"/g, '""')}"`;
   };
   return '﻿' + [cols.join(','), ...rows.map((r) => cols.map((c) => cell(r[c])).join(','))].join('\r\n');
+}
+
+function invoiceRow(env, id) {
+  return env.DB.prepare(
+    `SELECT i.id, i.number, i.issue_date, i.due_date, i.period, i.description, i.amount_paise, i.status, i.paid_on, i.method, i.emailed_at, i.emailed_to,
+       c.id AS client_id, c.name AS client_name, c.business AS client_business, c.phone AS client_phone, c.email AS client_email,
+       c.city AS client_city, c.domain AS client_domain
+     FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = ?1`
+  ).bind(id).first();
+}
+
+// "Chrome on Android" from a user-agent string (shown in Settings → Security).
+function deviceName(ua = '') {
+  ua = String(ua || '');
+  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone/iPad' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'unknown device';
+  return `${browser} on ${os}`;
 }

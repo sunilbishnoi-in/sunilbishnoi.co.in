@@ -5,16 +5,16 @@
 ## Plans and prices (INR)
 - One-time build: from ₹4,999. Mobile-friendly website, WhatsApp and call buttons, Google Maps, enquiry form, domain and Google setup. The client owns it.
 - Fully managed: from ₹999 per month. Built, hosted, updated and maintained. Month to month, cancel any time.
-- Only other cost: the domain name, usually ₹500–1,200 a year. Most websites go live in about a week.
+- Only other cost: the domain name, usually ₹500–1,200 a year.
 
 ## How it works
-1. Free quote: a short call, then a fixed written price the same day.
-2. A preview link in 2–3 days to check on a phone.
+1. Free quote: a short call, then a fixed written price.
+2. A preview link to check on a phone before anything goes live.
 3. Build, Google setup, speed and security checks.
-4. Live in about a week, with 15 days of free fixes.
+4. Goes live, with 15 days of free fixes.
 
 ## Frequently asked questions
-- **How long does it take?** A one-page site takes 2–3 days. A site with 5–8 pages takes about a week. Larger sites take 2–3 weeks. You get a preview link to check on your phone before anything goes live.
+- **How long does it take?** It depends on the number of pages and how quickly your text and photos are ready. Your quote includes a clear schedule, and you see a preview link on your phone before anything goes live.
 - **What’s the difference between the two options?** With the one-time build I make the site and hand everything over — domain, code and logins. You own it and run it. With the managed plan I also host it, keep it updated and backed up, make your changes and send you a short monthly report.
 - **Are there any other costs?** Only the domain name, usually ₹500–1,200 a year, registered in your name. Hosting is on Cloudflare, which is free for most sites. No hidden charges.
 - **Will my business show up in ChatGPT or Google’s AI answers?** AI assistants quote websites that clearly say who you are, what you offer, where and for how much. Every site I build has that written plainly, with structured data and an llms.txt file AI tools can read. No one can guarantee a mention, but you give them the right facts to work with.
@@ -25,6 +25,7 @@
 - **Can I update the website myself?** On the one-time build you get everything you need to edit it yourself, and I show you how. On the managed plan you don’t have to — just send changes on WhatsApp.
 - **Can customers book, order or pay online?** Yes — booking forms, WhatsApp ordering, product catalogues and UPI/card payments through Razorpay are all possible. Tell me what you need and I’ll quote for it.
 - **What do I need to give you?** Your business name, what you offer, your prices if you want them shown, a few photos and your contact details. If you don’t have good photos or text, I help you write and arrange them.
+- **Do you build software or automation, not just websites?** Yes. I build custom systems such as enquiry and customer tracking (CRM), booking and appointment scheduling, WhatsApp reminders, stock lists, invoices and owner dashboards, for any kind of business. Tell me how your business works today and I will suggest what is worth automating.
 - **How do payments work?** 50% to start and 50% once you approve the design, before it goes live. UPI or bank transfer, with a proper invoice. The managed plan is billed monthly, or yearly with two months free.
 
 ## Contact

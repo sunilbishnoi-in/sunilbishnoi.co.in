@@ -137,3 +137,41 @@ export function funnel(steps) {
     return el('li', {}, el('span', { class: 'funnel-k' }, k), el('span', { class: 'funnel-track' }, bar), el('b', {}, fmt(v)), el('small', {}, pct));
   }));
 }
+
+// Weekday × hour grid (IST). Darker = more visits. One hue, light → dark (sequential).
+export function heatmap(cells) {
+  const grid = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  for (const c of cells) if (grid[c.dow]) grid[c.dow][c.hr] = c.n;
+  const max = Math.max(1, ...cells.map((c) => c.n));
+  if (!cells.length) return el('p', { class: 'empty small' }, 'No data yet.');
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  let best = { n: -1 };
+  for (const d of order) for (let hr = 0; hr < 24; hr++) if (grid[d][hr] > best.n) best = { d, hr, n: grid[d][hr] };
+  const hourName = (hr) => `${hr % 12 || 12}${hr < 12 ? 'am' : 'pm'}`;
+  const wrap = el('div', { class: 'heat', role: 'img', 'aria-label': `Busiest time: ${DAYS[best.d]} around ${hourName(best.hr)} (${fmt(best.n)} visits).` });
+  wrap.append(el('span'), ...Array.from({ length: 24 }, (_, hr) => el('span', { class: 'heat-h' }, hr % 6 === 0 ? hourName(hr) : '')));
+  for (const d of order) {
+    wrap.append(el('span', { class: 'heat-d' }, DAYS[d]));
+    for (let hr = 0; hr < 24; hr++) {
+      const n = grid[d][hr];
+      const c = el('span', { class: 'heat-c', title: `${DAYS[d]} ${hourName(hr)}–${hourName((hr + 1) % 24)}: ${fmt(n)} visits` });
+      c.style.background = n ? `rgb(196 97 61 / ${0.12 + 0.88 * (n / max)})` : '';
+      wrap.append(c);
+    }
+  }
+  return el('div', {}, wrap, el('p', { class: 'sub small' }, `Busiest: ${DAYS[best.d]} around ${hourName(best.hr)}. Times in IST.`));
+}
+
+// Simple labelled columns (e.g. time-on-page buckets).
+export function columns(items) {
+  const total = items.reduce((a, i) => a + i.n, 0);
+  if (!total) return el('p', { class: 'empty small' }, 'No data yet.');
+  const max = Math.max(1, ...items.map((i) => i.n));
+  return el('div', { class: 'cols-chart', role: 'img', 'aria-label': items.map((i) => `${i.k}: ${Math.round((i.n / total) * 100)}%`).join(', ') },
+    items.map((i) => {
+      const bar = el('span', { class: 'cc-bar' });
+      bar.style.height = `${Math.max(3, (i.n / max) * 100)}%`;
+      return el('div', { class: 'cc', title: `${i.k}: ${fmt(i.n)} page views` }, el('b', {}, `${Math.round((i.n / total) * 100)}%`), el('div', { class: 'cc-track' }, bar), el('small', {}, i.k));
+    }));
+}

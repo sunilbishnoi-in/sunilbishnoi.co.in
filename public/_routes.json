@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "include": ["/", "/index.html", "/privacy", "/privacy/", "/privacy/index.html", "/terms", "/business-software", "/business-software/", "/business-software/index.html", "/terms/", "/terms/index.html", "/api/*"],
+  "exclude": []
+}

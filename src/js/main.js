@@ -20,6 +20,22 @@ document.querySelectorAll('[data-plan]').forEach((a) =>
   a.addEventListener('click', () => { if (form) form.elements.plan.value = a.dataset.plan; })
 );
 
+// "Discuss your requirement" buttons, and links like /?need=system#contact, preselect what the visitor needs
+const pickNeed = (v) => { if (form && v && form.elements.need.querySelector(`option[value="${CSS.escape(v)}"]`)) form.elements.need.value = v; };
+document.querySelectorAll('[data-need]').forEach((a) => a.addEventListener('click', () => pickNeed(a.dataset.need)));
+pickNeed(new URLSearchParams(location.search).get('need'));
+
+// Phone mock-up in the hero shows the visitor's current time, like a real phone
+const clock = document.querySelector('.s-time');
+if (clock) {
+  const tick = () => {
+    const d = new Date();
+    clock.textContent = `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`;
+    setTimeout(tick, (60 - d.getSeconds()) * 1000 + 50);
+  };
+  tick();
+}
+
 if (form) {
   if (form.querySelector('.cf-turnstile')) {
     const s = document.createElement('script');
@@ -40,7 +56,9 @@ if (form) {
     },
     need: (v) => (v ? '' : 'Please choose what you need.'),
     email: (v) => (v && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) ? 'That email doesn’t look right.' : ''),
+    agree: (v) => (v ? '' : 'Please accept the Terms of Service and Privacy Policy to continue.'),
   };
+  const valueOf = (el) => (el.type === 'checkbox' ? (el.checked ? 'yes' : '') : el.value);
 
   // Every field is a single input or select.
   const target = (name) => form.querySelector(`[data-group="${name}"]`) || form.elements[name];
@@ -56,13 +74,14 @@ if (form) {
     if (el && el.tagName === 'INPUT') el.addEventListener('blur', () => { if (el.value) setError(name, rules[name](el.value)); });
   });
   form.elements.need.addEventListener('change', () => setError('need', ''));
+  form.elements.agree.addEventListener('change', (e) => { if (e.target.checked) setError('agree', ''); });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     banner.textContent = '';
     let first = null;
     for (const [name, check] of Object.entries(rules)) {
-      const msg = check(form.elements[name].value);
+      const msg = check(valueOf(form.elements[name]));
       setError(name, msg);
       if (msg && !first) first = form.elements[name];
     }
@@ -128,24 +147,37 @@ if (dock && hero && contact && 'IntersectionObserver' in window) {
 (() => {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const stage = document.querySelector('.stage');
+  const track = document.querySelector('.stage-track');
   const fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
-  if (stage) {
+  if (stage && track) {
+    // The phone story is a set of paused CSS animations (10 s timeline). Scrolling through the
+    // pinned hero moves every one of them to the same point, so the story plays with the scroll.
+    const screen = stage.querySelector('.screen');
+    const DUR = 10000;
+    let anims = [];
     const small = innerWidth < 960;
-    const base = { rx: 8, ry: small ? -14 : -20 };
-    const k = small ? 0.4 : 1; // gentler turn on phones so the screen stays readable
-    let px = 0, py = 0, sc = 0, queued = false, visible = true;
+    const k = small ? 0.5 : 1;
+    let px = 0, py = 0, p = 0, queued = false;
     const draw = () => {
       queued = false;
-      stage.style.setProperty('--rx', `${(base.rx - py * 10 + sc * 14 * k).toFixed(2)}deg`);
-      stage.style.setProperty('--ry', `${(base.ry + px * 22 - sc * 10 * k).toFixed(2)}deg`);
+      const r = track.getBoundingClientRect();
+      const top = parseFloat(getComputedStyle(stage).top) || 0;
+      const run = r.height - stage.offsetHeight;
+      p = run > 0 ? Math.min(1, Math.max(0, (top - r.top) / run)) : 1;
+      if (!anims.length) anims = screen.getAnimations({ subtree: true });
+      for (const a of anims) a.currentTime = p * DUR;
+      // The phone turns slowly toward you as the story plays, and leans toward the pointer.
+      stage.style.setProperty('--rx', `${(6 - py * 8).toFixed(2)}deg`);
+      stage.style.setProperty('--ry', `${((-16 + p * 12) * k + px * 18 * k).toFixed(2)}deg`);
     };
-    const queue = () => { if (!queued && visible) { queued = true; requestAnimationFrame(draw); } };
-    new IntersectionObserver(([e]) => { visible = e.isIntersecting; }).observe(stage);
+    const queue = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
     if (fine) {
       addEventListener('pointermove', (e) => { px = e.clientX / innerWidth - 0.5; py = e.clientY / innerHeight - 0.5; stage.classList.add('live'); queue(); }, { passive: true });
       document.documentElement.addEventListener('pointerleave', () => { px = py = 0; stage.classList.remove('live'); queue(); });
     }
-    addEventListener('scroll', () => { sc = Math.min(1, scrollY / (innerHeight * 0.9)); queue(); }, { passive: true });
+    addEventListener('scroll', queue, { passive: true });
+    addEventListener('resize', queue, { passive: true });
+    queue();
   }
   if (!fine) return;
   document.querySelectorAll('.offer, .outcomes article, .steps li').forEach((card) => {
@@ -159,6 +191,59 @@ if (dock && hero && contact && 'IntersectionObserver' in window) {
     });
     card.addEventListener('pointerleave', () => { card.classList.remove('tilting'); card.style.setProperty('--tx', '0deg'); card.style.setProperty('--ty', '0deg'); });
   });
+})();
+
+// ---------- 3D on scroll ----------
+// Sections, cards and table rows tilt in from depth as they scroll into view, sit flat in the middle
+// of the screen, and tilt away as they leave. Only elements on screen are measured; reads happen
+// before writes in one animation frame, and only transform/opacity change, so scrolling stays smooth.
+(() => {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const bar = document.createElement('div');
+  bar.className = 'progress-line';
+  bar.setAttribute('aria-hidden', 'true');
+  document.body.append(bar);
+  const hero = document.querySelector('.hero');
+
+  const mark = (sel, kind) => document.querySelectorAll(sel).forEach((el, i) => {
+    el.classList.add('d3', kind === 'card' ? (i % 2 ? 'd3--card-r' : 'd3--card-l') : `d3--${kind}`);
+  });
+  mark('.sec .head, .sec h2:not(.head h2), .about-grid > div:first-child', 'head');
+  mark('.qa article, .outcomes article, .feat article, .offers .offer, .steps li', 'card');
+  mark('.rates tbody tr', 'row');
+  mark('.promises li, .faq details, .contact-intro, .form, .slip, .rates thead', 'flat');
+
+  const small = innerWidth < 760;
+  const amount = small ? 0.6 : 1;
+  const onScreen = new Set();
+  const io = new IntersectionObserver((es) => es.forEach((e) => (e.isIntersecting ? onScreen.add(e.target) : onScreen.delete(e.target))), { rootMargin: '15% 0px' });
+  document.querySelectorAll('.d3').forEach((el) => io.observe(el));
+
+  let queued = false;
+  const frame = () => {
+    queued = false;
+    const vh = innerHeight;
+    const max = document.documentElement.scrollHeight - vh;
+    const reads = [];
+    for (const el of onScreen) { const r = el.getBoundingClientRect(); reads.push([el, r.top + r.height / 2, r.height]); }
+    bar.style.setProperty('--sp', max > 0 ? (scrollY / max).toFixed(4) : '0');
+    if (hero) hero.style.setProperty('--hs', Math.min(1.5, scrollY / vh).toFixed(3));
+    for (const [el, mid, h] of reads) {
+      let p = (mid - vh / 2) / (vh / 2 + Math.min(h, vh) / 2);      // -1 … 1
+      p = Math.max(-1, Math.min(1, p));
+      const a = Math.abs(p);
+      const e = Math.sign(p) * Math.max(0, a - 0.18) / 0.82;          // flat zone around the centre
+      const q = e * e * Math.sign(e) * amount;                         // ease in
+      el.style.setProperty('--p', q.toFixed(3));
+      el.style.setProperty('--d', (Math.abs(q) * 220).toFixed(1));
+      el.style.setProperty('--o', (1 - Math.max(0, Math.abs(q) - 0.45) * 1.6).toFixed(3));
+    }
+  };
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(frame); } };
+  addEventListener('scroll', queue, { passive: true });
+  addEventListener('resize', queue, { passive: true });
+  frame();
+  setTimeout(queue, 120); // after the observer's first report
 })();
 
 // ---------- Visitor analytics (first-party, no cookies) ----------
@@ -200,3 +285,31 @@ if (dock && hero && contact && 'IntersectionObserver' in window) {
     f.addEventListener('sb:sent', () => send({ t: 'ev', n: 'form_submit' }));
   }
 })();
+
+// Laptop dashboard in the software section: pinned while you scroll, and the dashboard plays and scrolls inside it
+const lapTrack = document.querySelector('.lap-track');
+if (lapTrack) {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const lapStage = lapTrack.querySelector('.lap-stage');
+  const page = lapTrack.querySelector('.ld-page');
+  const view = lapTrack.querySelector('.ld-view');
+  const counts = [...lapTrack.querySelectorAll('[data-count]')];
+  const fmt = (el, v) => { el.textContent = (el.hasAttribute('data-rupee') ? '₹' : '') + Math.round(v).toLocaleString('en-IN'); };
+  if (!reduce) {
+    let queued = false;
+    const measure = () => page.style.setProperty('--sd', `${Math.max(0, page.scrollHeight - view.clientHeight)}px`);
+    const draw = () => {
+      queued = false;
+      const r = lapTrack.getBoundingClientRect();
+      const p = Math.min(1, Math.max(0, (64 - r.top) / Math.max(1, r.height - lapStage.offsetHeight)));
+      lapTrack.getAnimations({ subtree: true }).forEach((a) => { a.currentTime = p * 10000; });
+      const c = Math.min(1, Math.max(0, (p - 0.1) / 0.25));
+      counts.forEach((el) => fmt(el, Number(el.dataset.count) * (1 - (1 - c) ** 3)));
+    };
+    const queue = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
+    addEventListener('scroll', queue, { passive: true });
+    addEventListener('resize', () => { measure(); queue(); });
+    measure();
+    draw();
+  }
+}
