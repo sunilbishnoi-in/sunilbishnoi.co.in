@@ -8,7 +8,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/build.mjs && npx wrangler pages dev",
-    "db:schema": "npx wrangler d1 execute sb-leads --remote --file=schema.sql"
+    "db:schema": "npx wrangler d1 execute sb-leads --remote --file=schema.sql",
+    "db:local": "npx wrangler d1 execute sb-leads --local --file=schema.sql"
   },
   "devDependencies": {
     "wrangler": "^4.172.1"

@@ -35,7 +35,7 @@
 | Backend API | **Cloudflare Pages Functions** (`/functions`) | Server ki zarurat nahi |
 | Database | **Cloudflare D1** (`sb-leads`) | Leads, clients, billing records |
 | Spam protection | **Cloudflare Turnstile** | Free CAPTCHA (bina puzzle ke) |
-| Email | **Zoho Mail API** | Har naye lead pe aapko mail |
+| Email | **ZeptoMail (Zoho transactional email)** | Lead alert + customer confirmation email |
 | Analytics | **Cloudflare Web Analytics** | Free, cookie-free, fast |
 | SEO | Google Search Console + Bing Webmaster | Indexing, keywords |
 

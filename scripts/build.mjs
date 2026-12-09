@@ -3,34 +3,42 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SITE, INDUSTRIES } from '../src/site.mjs';
+import { SITE, INDUSTRIES, BUSINESS_TYPES } from '../src/site.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'public');
-const VERSION = Date.now().toString(36); // cache-busting for css/js
+const VERSION = Date.now().toString(36);
+const YEAR = new Date().getFullYear();
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const waLink = (text) => SITE.whatsapp ? `https://wa.me/${SITE.whatsapp}?text=${encodeURIComponent(text)}` : '';
-const jsonLd = (obj) => `<script type="application/ld+json">${JSON.stringify(obj).replace(/</g, '\\u003c')}</script>`;
+const wa = (text) => (SITE.whatsapp ? `https://wa.me/${SITE.whatsapp}?text=${encodeURIComponent(text)}` : '');
+const jsonLd = (o) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, '\\u003c')}</script>`;
+const pad = (n) => String(n).padStart(2, '0');
 
-const ORG = {
+const BUSINESS = {
   '@context': 'https://schema.org',
   '@type': 'ProfessionalService',
   '@id': `${SITE.url}/#business`,
-  name: `${SITE.brand} — Web Design & Development`,
+  name: `${SITE.brand} — Web Development`,
+  founder: { '@type': 'Person', name: SITE.brand },
   url: SITE.url,
   email: SITE.email,
   image: `${SITE.url}/assets/og.svg`,
-  description: 'Website design, development, hosting and management for small businesses, clinics, restaurants, shops and companies across India.',
+  description: 'Websites for small businesses, clinics, restaurants, shops and companies in India. One-time build from ₹4,999 or fully managed from ₹999 a month.',
   areaServed: { '@type': 'Country', name: 'India' },
   address: { '@type': 'PostalAddress', addressRegion: 'Rajasthan', addressCountry: 'IN' },
-  priceRange: '₹₹',
+  priceRange: '₹4,999 – ₹49,999',
   ...(SITE.whatsapp ? { telephone: `+${SITE.whatsapp}` } : {}),
 };
 
-function layout({ path, title, description, body, schema = [] }) {
+const faqSchema = (list) => ({
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: list.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
+});
+
+function layout({ path, title, description, body, schema = [], noindex = false }) {
   const canonical = SITE.url + path;
-  const wa = waLink('Namaste! Mujhe website banwani hai.');
   return `<!doctype html>
 <html lang="en-IN">
 <head>
@@ -38,8 +46,8 @@ function layout({ path, title, description, body, schema = [] }) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
-<link rel="canonical" href="${canonical}">
-<meta name="theme-color" content="#4f46e5">
+${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${canonical}">`}
+<meta name="theme-color" content="#f5f0e6">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${esc(SITE.brand)}">
 <meta property="og:title" content="${esc(title)}">
@@ -50,396 +58,386 @@ function layout({ path, title, description, body, schema = [] }) {
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/style.css?v=${VERSION}">
 <script src="/assets/main.js?v=${VERSION}" defer></script>
-${[ORG, ...schema].map(jsonLd).join('\n')}
+${[BUSINESS, ...schema].map(jsonLd).join('\n')}
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="header">
-  <div class="container">
-    <a class="logo" href="/" aria-label="${esc(SITE.brand)} home"><span class="logo-mark" aria-hidden="true">SB</span>${esc(SITE.brand)}</a>
-    <nav class="nav" aria-label="Main">
-      <a href="/#services">Services</a>
-      <a href="/#industries">Industries</a>
-      <a href="/#pricing">Pricing</a>
+<header class="top">
+  <div class="wrap">
+    <a class="mark" href="/">Sunil Bishnoi<span>.</span></a>
+    <nav class="menu" aria-label="Main">
+      <a href="/#offers">Services</a>
+      <a href="/#who">Who it’s for</a>
+      <a href="/#prices">Prices</a>
       <a href="/#process">Process</a>
       <a href="/#faq">FAQ</a>
     </nav>
-    <a class="btn btn--primary btn--sm" href="/#contact">Free consultation</a>
+    <a class="btn btn--sm" href="/#contact">Get a quote</a>
   </div>
 </header>
 <main id="main">
 ${body}
 </main>
-<footer class="footer">
-  <div class="container">
-    <div class="footer-grid">
+<footer class="foot">
+  <div class="wrap">
+    <div class="foot-grid">
       <div>
-        <a class="logo" href="/"><span class="logo-mark" aria-hidden="true">SB</span>${esc(SITE.brand)}</a>
-        <p class="mt">Fast, secure websites for street food stalls, clinics, shops and companies — built, hosted and managed in India.</p>
+        <a class="mark" href="/">Sunil Bishnoi<span>.</span></a>
+        <p class="muted">Independent web developer in ${esc(SITE.region)}. I build and look after websites for small businesses, clinics and companies across India.</p>
         <p><a href="mailto:${SITE.email}">${SITE.email}</a></p>
       </div>
       <div>
-        <h4>Industries</h4>
+        <h4>Websites for</h4>
         <ul>${INDUSTRIES.map((i) => `<li><a href="/${i.slug}/">${esc(i.name)}</a></li>`).join('')}</ul>
       </div>
       <div>
-        <h4>Company</h4>
+        <h4>More</h4>
         <ul>
-          <li><a href="/#pricing">Pricing</a></li>
-          <li><a href="/#process">How we work</a></li>
+          <li><a href="/#prices">Prices</a></li>
+          <li><a href="/#process">How it works</a></li>
           <li><a href="/#contact">Contact</a></li>
           <li><a href="/privacy/">Privacy policy</a></li>
         </ul>
       </div>
     </div>
-    <div class="footer-bottom">
-      <span>© ${new Date().getFullYear()} ${esc(SITE.brand)}. All rights reserved.</span>
-      <span>Hosted on Cloudflare · Made in India 🇮🇳</span>
+    <div class="foot-end">
+      <span>© ${YEAR} ${esc(SITE.brand)}</span>
+      <span>This site loads no trackers and no cookies.</span>
     </div>
   </div>
 </footer>
-${wa ? `<a class="wa-float show" href="${wa}" target="_blank" rel="noopener" aria-label="Chat on WhatsApp">💬</a>` : ''}
 </body>
 </html>`;
 }
 
-// ---------- Shared blocks ----------
-function contactSection(defaultType = '') {
-  const wa = waLink('Namaste! Mujhe website banwani hai.');
-  const opts = ['Street food / Cafe / Restaurant', 'Clinic / Doctor / Hospital', 'Shop / Retail', 'Salon / Gym / Coaching', 'Company / Manufacturer', 'Other'];
+// ---------------- Shared blocks ----------------
+function contact(defaultType = '') {
+  const w = wa('Hi Sunil, I need a website for my business.');
   return `
-<section class="section section--soft" id="contact" aria-labelledby="contact-h">
-  <div class="container contact-grid">
-    <div>
-      <span class="eyebrow">Free consultation</span>
-      <h2 id="contact-h">Apne business ke baare mein batayein</h2>
-      <p class="small big">24 ghante ke andar hum call / WhatsApp karenge — free website plan aur exact price ke saath. Koi obligation nahi.</p>
-      <ul class="contact-list">
-        <li><span aria-hidden="true">⚡</span><div><b>Reply within 24 hours</b>Mon–Sat, 9am–8pm</div></li>
-        <li><span aria-hidden="true">📧</span><div><b>Email</b><a href="mailto:${SITE.email}">${SITE.email}</a></div></li>
-        ${wa ? `<li><span aria-hidden="true">💬</span><div><b>WhatsApp</b><a href="${wa}" target="_blank" rel="noopener">Chat now</a></div></li>` : ''}
-        <li><span aria-hidden="true">🔒</span><div><b>Your data is safe</b>Hum aapka number kabhi share / sell nahi karte.</div></li>
+<section class="sec" id="contact" aria-labelledby="contact-h">
+  <div class="wrap contact">
+    <div class="side">
+      <p class="mono accent">Get a quote</p>
+      <h2 id="contact-h">Tell me about your business</h2>
+      <p>I’ll reply within a day with a rough plan and a fixed price. No sales calls, no pressure — if a website won’t help you, I’ll say so.</p>
+      <ul class="facts">
+        <li><span class="mono">Reply</span><span>Within 24 hours, Mon–Sat</span></li>
+        <li><span class="mono">Email</span><a href="mailto:${SITE.email}">${SITE.email}</a></li>
+        ${w ? `<li><span class="mono">WhatsApp</span><a href="${w}" target="_blank" rel="noopener">Message me</a></li>` : ''}
+        <li><span class="mono">Privacy</span><span>Your number is only used to reply to you.</span></li>
       </ul>
     </div>
     <form class="form" id="lead-form" action="/api/lead" method="post" novalidate>
-      <div class="form-row">
-        <label>Your name<input name="name" autocomplete="name" required maxlength="80" placeholder="Ramesh Kumar"></label>
-        <label>Phone / WhatsApp<input name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="20" placeholder="98765 43210"></label>
+      <div class="pair">
+        <div class="field"><label for="f-name">Your name</label><input id="f-name" name="name" autocomplete="name" required minlength="2" maxlength="80"><span class="err" id="e-name"></span></div>
+        <div class="field"><label for="f-phone">Phone or WhatsApp</label><input id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="20" placeholder="98765 43210"><span class="err" id="e-phone"></span></div>
       </div>
-      <div class="form-row">
-        <label>Business name<input name="business" autocomplete="organization" maxlength="120" placeholder="Shree Dental Clinic"></label>
-        <label>City<input name="city" autocomplete="address-level2" maxlength="60" placeholder="Jodhpur"></label>
+      <div class="pair">
+        <div class="field"><label for="f-business">Business name <small>(optional)</small></label><input id="f-business" name="business" autocomplete="organization" maxlength="120"></div>
+        <div class="field"><label for="f-city">City <small>(optional)</small></label><input id="f-city" name="city" autocomplete="address-level2" maxlength="60"></div>
       </div>
-      <div class="form-row">
-        <label>Business type
-          <select name="type" required>
-            <option value="">Select…</option>
-            ${opts.map((o) => `<option${o === defaultType ? ' selected' : ''}>${o}</option>`).join('')}
-          </select>
-        </label>
-        <label>Plan
-          <select name="plan">
-            <option value="not-sure">Not sure yet</option>
-            <option value="build">Build &amp; Handover (one-time)</option>
-            <option value="managed">Fully Managed (monthly)</option>
-          </select>
-        </label>
+      <div class="pair">
+        <div class="field"><label for="f-type">Type of business</label>
+          <select id="f-type" name="type" required><option value="">Choose one</option>${BUSINESS_TYPES.map((t) => `<option${t === defaultType ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>
+          <span class="err" id="e-type"></span></div>
+        <div class="field"><label for="f-plan">Which option?</label>
+          <select id="f-plan" name="plan"><option value="not-sure">Not sure yet</option><option value="build">One-time build</option><option value="managed">Fully managed</option></select></div>
       </div>
-      <label>Email <span class="opt">(optional)</span><input name="email" type="email" autocomplete="email" maxlength="120" placeholder="you@example.com"></label>
-      <label>Kya chahiye? <span class="opt">(optional)</span><textarea name="message" maxlength="2000" placeholder="Menu, appointment form, online payment…"></textarea></label>
-      <div class="hp" aria-hidden="true"><label>Website<input name="website" tabindex="-1" autocomplete="off"></label></div>
+      <div class="field"><label for="f-email">Email <small>(optional — for a copy of your request)</small></label><input id="f-email" name="email" type="email" autocomplete="email" maxlength="120"><span class="err" id="e-email"></span></div>
+      <div class="field"><label for="f-msg">Anything I should know? <small>(optional)</small></label><textarea id="f-msg" name="message" maxlength="2000" placeholder="e.g. I want customers to see my menu and order on WhatsApp"></textarea></div>
+      <div class="hp" aria-hidden="true"><label for="f-web">Leave empty</label><input id="f-web" name="website" tabindex="-1" autocomplete="off"></div>
       ${SITE.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${SITE.turnstileSiteKey}" data-theme="light"></div>` : ''}
-      <button class="btn btn--primary" type="submit">Get my free website plan →</button>
-      <div class="form-status" role="status" aria-live="polite"></div>
-      <p class="small">Submit karke aap hamari <a href="/privacy/">privacy policy</a> se agree karte hain.</p>
+      <div class="form-error" role="alert"></div>
+      <div><button class="btn" type="submit">Send request</button></div>
+      <p class="legal">By sending this you agree to the <a href="/privacy/">privacy policy</a>.</p>
     </form>
   </div>
-</section>`;
+</section>
+<dialog class="done" id="done" aria-labelledby="done-h">
+  <div class="in">
+    <div class="tick" aria-hidden="true">✓</div>
+    <h2 id="done-h">Thank you<span data-name></span>.</h2>
+    <p>I’ve got your request and will contact you on <b data-phone></b> within 24 hours.</p>
+    <div class="ref"><span>Reference</span><b data-ref></b></div>
+    <form method="dialog"><button class="btn" type="submit">Close</button></form>
+  </div>
+</dialog>`;
 }
 
-const ctaStrip = `
-<section class="section pt0">
-  <div class="container">
-    <div class="cta-strip">
-      <div><h2>Aaj hi apni website shuru karein</h2><p>Free consultation · 3–7 din mein live · Pehle design dekho, phir pay karo</p></div>
-      <a class="btn btn--ghost" href="#contact">Book free call</a>
-    </div>
+const band = `
+<section class="band">
+  <div class="wrap">
+    <h2>Most sites are live in <em>about a week</em>. You see the design before you pay the balance.</h2>
+    <a class="btn" href="#contact">Get a quote</a>
   </div>
 </section>`;
 
-// ---------- Home ----------
+// ---------------- Home ----------------
 const HOME_FAQ = [
-  ['Website banane mein kitna time lagta hai?', 'Single-page website 2–3 din, business website 5–7 din, company website 2–3 hafte. Pehle design preview milta hai, approve karne ke baad live.'],
-  ['Build & Handover aur Fully Managed mein kya fark hai?', 'Build & Handover mein hum website bana ke aapko de dete hain — ek baar payment, aage aap khud chalate ho. Fully Managed mein hosting, updates, backups, security, database aur monthly reports sab hum sambhalte hain — aap sirf business pe focus karo.'],
-  ['Domain aur hosting ka kharcha alag hai?', 'Domain (.in / .com) lagbhag ₹500–1,200/saal hota hai. Hosting hum Cloudflare pe karte hain jo zyadatar websites ke liye free hai — koi hidden monthly hosting fee nahi.'],
-  ['Kya website Google pe dikhegi?', 'Haan. Har website mein SEO basics, Google Search Console, sitemap, schema markup aur Google Business Profile guidance shaamil hai. Local searches ("clinic near me") ke liye optimize karte hain.'],
-  ['Kya main baad mein khud changes kar sakta hoon?', 'Haan. Build & Handover mein aapko full ownership aur code milta hai. Managed plan mein WhatsApp pe change bhejo — hum kar denge.'],
-  ['Payment kaise hoga?', '50% advance, 50% website live hone se pehle. UPI / bank transfer. Managed plan monthly ya yearly (2 mahine free).'],
+  ['How long does it take?', 'A one-page site takes 2–3 days. A business site with 5–8 pages takes about a week. Company sites take 2–3 weeks. You get a preview link to check on your phone before anything goes live.'],
+  ['What’s the difference between the two options?', 'With the one-time build, I make the site and hand everything over — domain, code and logins. You own it and run it. With the managed plan, I also host it, keep it updated and backed up, make your changes, record enquiries and send you a short monthly report.'],
+  ['Are there other costs?', 'Only the domain name, usually ₹500–1,200 a year, paid directly to the registrar in your name. Hosting is on Cloudflare, which is free for most small sites. No hidden charges.'],
+  ['Will my site show up on Google?', 'Every site is built to be found: correct titles, a sitemap, structured data, Google Search Console, and help setting up your Google Business Profile. I can’t promise the #1 spot — nobody honestly can — but I make sure nothing technical holds you back.'],
+  ['Can I make changes myself later?', 'Yes. On the one-time build you own everything and I show you how to edit text and prices. On the managed plan you just send me the change.'],
+  ['How do payments work?', '50% to start, 50% when you approve the design and before it goes live. UPI or bank transfer, with a proper invoice. The managed plan is billed monthly, or yearly with two months free.'],
 ];
 
 const homeBody = `
 <section class="hero">
-  <div class="container hero-grid">
+  <div class="wrap hero-grid">
     <div>
-      <span class="eyebrow">Web design for Bharat's businesses</span>
-      <h1>Thele se leke company tak — <span class="hl">aapke business ki website</span>, 7 din mein</h1>
-      <p class="lead">Street food, clinic, dukaan, salon ya factory — hum fast, secure aur Google-friendly website banate hain jo customers laaye. Banwa ke le jao, ya poora kaam humein de do.</p>
-      <div class="hero-cta">
-        <a class="btn btn--primary" href="#contact">Free website plan paayein →</a>
-        <a class="btn btn--ghost" href="#pricing">Pricing dekhein</a>
+      <p class="mono kicker">Web developer · ${esc(SITE.region)}</p>
+      <h1>Websites for the chai stall, the clinic <em>and</em> the factory.</h1>
+      <p class="lede">I build fast, simple websites that help small businesses get found and get enquiries. Take it as a one-time build, or let me run it for you every month.</p>
+      <div class="actions">
+        <a class="btn" href="#contact">Get a quote</a>
+        <a class="btn btn--line" href="#prices">See prices</a>
       </div>
-      <ul class="trust">
-        <li>₹4,999 se shuru</li>
-        <li>Pehle design, phir payment</li>
-        <li>Mobile + Google ready</li>
+    </div>
+    <aside class="slip" aria-label="Example: what the Starter website includes">
+      <header><b>Starter website</b><span class="mono">Estimate</span></header>
+      <ul>
+        <li><span>One-page design, phone-first</span><span>incl.</span></li>
+        <li><span>Menu / services with prices</span><span>incl.</span></li>
+        <li><span>WhatsApp &amp; call buttons</span><span>incl.</span></li>
+        <li><span>Google Maps &amp; opening hours</span><span>incl.</span></li>
+        <li><span>Enquiry form to your email</span><span>incl.</span></li>
+        <li><span>Hosting on Cloudflare</span><span>₹0/mo</span></li>
       </ul>
-    </div>
-    <div class="mock" aria-hidden="true">
-      <div class="mock-bar"><i></i><i></i><i></i><span>yourbusiness.in</span></div>
-      <div class="mock-body">
-        <div class="mock-hero"><b>Sharma Chaat Bhandar</b><small>Open today · 5pm – 11pm · ⭐ 4.8 (312)</small></div>
-        <div class="mock-row">
-          <div class="mock-card"><b>Pani Puri</b>₹40</div>
-          <div class="mock-card"><b>Aloo Tikki</b>₹60</div>
-          <div class="mock-card"><b>Dahi Bhalla</b>₹70</div>
-        </div>
-        <div class="mock-stats">
-          <div><strong>+38%</strong>WhatsApp orders</div>
-          <div><strong>1.1s</strong>Load time</div>
-          <div><strong>#1</strong>on Google Maps</div>
-        </div>
-      </div>
-    </div>
+      <div class="total"><span class="mono">Total, one time</span><strong>₹4,999</strong></div>
+      <footer>Domain extra (~₹600/yr). Ready in 2–3 days.</footer>
+    </aside>
   </div>
 </section>
 
-<section class="section" id="services" aria-labelledby="svc-h">
-  <div class="container">
-    <div class="section-head">
-      <span class="eyebrow">Do tarah ki service</span>
-      <h2 id="svc-h">Aap chuno — sirf website, ya poori tension humari</h2>
-      <p>Har business alag hai. Isliye do simple options.</p>
+<section class="sec" id="offers" aria-labelledby="offers-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="mono">01 — Two ways to work</span>
+      <h2 id="offers-h">Buy it once, or hand it over completely.</h2>
     </div>
-    <div class="plans">
-      <article class="plan">
-        <h3>🧰 Build &amp; Handover</h3>
-        <p class="who">Website bana ke aapko de dete hain. One-time payment — aage aap khud manage karo.</p>
-        <div class="price">₹4,999 <small>se shuru · one-time</small></div>
-        <ul class="ticks">
-          <li>Custom design, mobile-first</li>
-          <li>Domain + free Cloudflare hosting setup</li>
-          <li>Contact / enquiry form + WhatsApp button</li>
-          <li>Basic SEO + Google Search Console</li>
-          <li>Full code &amp; ownership aapka</li>
-          <li>15 din free support</li>
+    <div class="offers">
+      <article class="offer">
+        <span class="mono">Option A</span>
+        <h3>One-time build</h3>
+        <p class="muted">I build your site, put it online and hand over everything. You own it and you run it.</p>
+        <div class="price">₹4,999 <small>onwards, paid once</small></div>
+        <ul class="checks">
+          <li>Design made for your business, not a template</li>
+          <li>Domain and free Cloudflare hosting set up in your name</li>
+          <li>Enquiry form, WhatsApp and call buttons</li>
+          <li>Google Search Console and sitemap</li>
+          <li>All code and logins handed over</li>
+          <li>15 days of free fixes after launch</li>
         </ul>
-        <a class="btn btn--ghost" href="#contact" data-plan="build">Build &amp; Handover chahiye</a>
+        <a class="btn btn--line" href="#contact" data-plan="build">Ask about a one-time build</a>
       </article>
-      <article class="plan plan--featured">
-        <span class="badge">Sabse popular</span>
-        <h3>🚀 Fully Managed</h3>
-        <p class="who">Website + hosting + updates + database + monthly billing &amp; reports — sab hum sambhalte hain.</p>
-        <div class="price">₹999 <small>/ month se · + setup</small></div>
-        <ul class="ticks">
-          <li>Sab kuch Build plan wala, plus:</li>
-          <li>Unlimited small updates (menu, prices, photos)</li>
-          <li>Leads / appointments database + monthly report</li>
-          <li>Daily backups, security monitoring, SSL</li>
-          <li>Google Business Profile management</li>
-          <li>Priority WhatsApp support</li>
+      <article class="offer">
+        <span class="mono tag">Most clients choose this</span>
+        <h3>Fully managed</h3>
+        <p class="muted">Everything in Option A, and then I look after it every month so you don’t have to think about it.</p>
+        <div class="price">₹999 <small>a month onwards, plus setup</small></div>
+        <ul class="checks">
+          <li>Menu, price and photo changes — just send them on WhatsApp</li>
+          <li>Every enquiry saved, plus a monthly report</li>
+          <li>Daily backups, security updates, uptime checks</li>
+          <li>Google Business Profile kept up to date</li>
+          <li>Monthly billing with GST invoice</li>
+          <li>Direct WhatsApp support, same-day replies</li>
         </ul>
-        <a class="btn btn--primary" href="#contact" data-plan="managed">Managed plan chahiye</a>
+        <a class="btn" href="#contact" data-plan="managed">Ask about the managed plan</a>
       </article>
     </div>
   </div>
 </section>
 
-<section class="section section--soft" id="industries" aria-labelledby="ind-h">
-  <div class="container">
-    <div class="section-head">
-      <span class="eyebrow">Kis business ke liye</span>
-      <h2 id="ind-h">Har size, har industry</h2>
-      <p>Har industry ke liye tested layout — jo usi type ke customers ko convert karta hai.</p>
+<section class="sec sec--tint" id="who" aria-labelledby="who-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="mono">02 — Who it’s for</span>
+      <h2 id="who-h">Built around how your customers actually look for you.</h2>
     </div>
-    <div class="grid grid-3">
-      ${INDUSTRIES.map((i) => `<a class="card" href="/${i.slug}/"><div class="icon" aria-hidden="true">${i.icon}</div><h3>${esc(i.name)}</h3><p>${esc(i.short)}</p><span class="more">Details →</span></a>`).join('')}
-      <a class="card" href="#contact"><div class="icon" aria-hidden="true">✨</div><h3>Kuch aur?</h3><p>NGO, school, hotel, real estate, CA, lawyer — batayein, plan bana denge.</p><span class="more">Ask us →</span></a>
+    <div class="rows">
+      ${INDUSTRIES.map((i, n) => `<a class="row" href="/${i.slug}/"><span class="n">${pad(n + 1)}</span><h3>${esc(i.name)}</h3><p>${esc(i.short)}</p><span class="arr" aria-hidden="true">→</span></a>`).join('')}
+      <a class="row" href="#contact"><span class="n">${pad(INDUSTRIES.length + 1)}</span><h3>Something else</h3><p>Schools, hotels, CAs, lawyers, NGOs, real estate — tell me what you do.</p><span class="arr" aria-hidden="true">→</span></a>
     </div>
   </div>
 </section>
 
-<section class="section" id="pricing" aria-labelledby="price-h">
-  <div class="container">
-    <div class="section-head">
-      <span class="eyebrow">Transparent pricing</span>
-      <h2 id="price-h">Clear price, koi hidden charge nahi</h2>
+<section class="sec" id="prices" aria-labelledby="prices-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="mono">03 — Prices</span>
+      <h2 id="prices-h">Fixed prices, written down.</h2>
+      <p>You get a fixed quote before work starts. If the scope doesn’t change, the price doesn’t either.</p>
     </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Package</th><th>Kiske liye</th><th>Kya milega</th><th>Build &amp; Handover</th><th>Fully Managed</th></tr></thead>
+    <div class="rate-wrap">
+      <table class="rate">
+        <thead><tr><th>Package</th><th>Good for</th><th>What’s included</th><th>One-time</th><th>Managed</th></tr></thead>
         <tbody>
-          <tr><td><strong>Starter</strong></td><td>Thela, cafe, chhoti dukaan</td><td>1 page, menu / services, WhatsApp, Maps</td><td><strong>₹4,999</strong></td><td><strong>₹999/mo</strong></td></tr>
-          <tr><td><strong>Business</strong></td><td>Clinic, salon, shop, coaching</td><td>5–8 pages, forms, gallery, SEO, reviews</td><td><strong>₹14,999</strong></td><td><strong>₹1,999/mo</strong></td></tr>
-          <tr><td><strong>Pro</strong></td><td>Multi-branch, company, manufacturer</td><td>15+ pages, catalogue, CRM database, multi-language</td><td><strong>₹49,999+</strong></td><td><strong>₹4,999/mo</strong></td></tr>
+          <tr><td>Starter</td><td class="muted">Food stalls, cafes, small shops</td><td class="muted">1 page, menu or services, WhatsApp, map</td><td class="amt">₹4,999</td><td class="amt">₹999<small>/mo</small></td></tr>
+          <tr><td>Business</td><td class="muted">Clinics, salons, shops, coaching</td><td class="muted">5–8 pages, forms, gallery, reviews, SEO setup</td><td class="amt">₹14,999</td><td class="amt">₹1,999<small>/mo</small></td></tr>
+          <tr><td>Company</td><td class="muted">Companies, manufacturers, multi-branch</td><td class="muted">15+ pages, catalogue, enquiry database, two languages</td><td class="amt">₹49,999<small>+</small></td><td class="amt">₹4,999<small>/mo</small></td></tr>
         </tbody>
       </table>
     </div>
-    <p class="note">Managed plans mein one-time setup fee alag (Starter ₹1,999 · Business ₹4,999 · Pro on quote). Yearly payment pe 2 mahine free. Domain ka kharcha actual pe.</p>
+    <p class="fine">Managed plans have a one-time setup fee: Starter ₹1,999, Business ₹4,999, Company quoted. Pay yearly and get two months free. Prices exclude GST where applicable.</p>
   </div>
 </section>
 
-<section class="section section--soft" id="process" aria-labelledby="proc-h">
-  <div class="container">
-    <div class="section-head">
-      <span class="eyebrow">Kaise kaam karte hain</span>
-      <h2 id="proc-h">4 steps, 7 din, zero tension</h2>
+<section class="sec sec--tint" id="process" aria-labelledby="process-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="mono">04 — How it works</span>
+      <h2 id="process-h">From first message to live site.</h2>
     </div>
     <div class="steps">
-      <div class="step"><h3>Free call</h3><p>15 min mein aapka business, customers aur goal samajhte hain.</p></div>
-      <div class="step"><h3>Design preview</h3><p>2–3 din mein live preview link — mobile pe dekho, changes batao.</p></div>
-      <div class="step"><h3>Build &amp; launch</h3><p>Domain, hosting, forms, SEO, Google setup — sab hum karte hain.</p></div>
-      <div class="step"><h3>Grow</h3><p>Handover ya Managed — leads aate rahein, website fast aur safe rahe.</p></div>
+      <div class="step" data-day="1"><h3>We talk</h3><p>A 15-minute call about your business and customers. You get a fixed quote the same day.</p></div>
+      <div class="step" data-day="2–3"><h3>You see a draft</h3><p>A preview link you can open on your phone. Tell me what to change.</p></div>
+      <div class="step" data-day="4–6"><h3>I build it</h3><p>Pages, forms, domain, Google setup, speed and security checks.</p></div>
+      <div class="step" data-day="7"><h3>It goes live</h3><p>I hand it over, or keep looking after it on the managed plan.</p></div>
     </div>
   </div>
 </section>
 
-<section class="section" aria-label="Why us">
-  <div class="container">
-    <div class="band">
-      <div><strong>&lt;1.5s</strong><span>Load time on 4G</span></div>
-      <div><strong>95+</strong><span>Google PageSpeed score</span></div>
-      <div><strong>99.9%</strong><span>Uptime on Cloudflare</span></div>
-      <div><strong>₹0</strong><span>Monthly hosting for most sites</span></div>
+<section class="sec" aria-labelledby="incl-h">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="mono">05 — In every site</span>
+      <h2 id="incl-h">The boring parts, done properly.</h2>
+    </div>
+    <ul class="cols">
+      <li><b>Opens fast on a cheap phone</b><span>Under two seconds on 4G. No heavy page builders.</span></li>
+      <li><b>HTTPS and security headers</b><span>Padlock in the browser, protection against common attacks.</span></li>
+      <li><b>Spam-protected forms</b><span>Real enquiries reach your inbox; bots don’t.</span></li>
+      <li><b>Found on Google</b><span>Titles, sitemap, structured data and Search Console.</span></li>
+      <li><b>Readable by everyone</b><span>Proper contrast, large tap targets, works with screen readers.</span></li>
+      <li><b>You own your data</b><span>Your domain, your enquiries. No lock-in.</span></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec sec--tint" aria-labelledby="about-h">
+  <div class="wrap about">
+    <span class="mono accent" id="about-h">06 — Who you’ll work with</span>
+    <div>
+      <p class="say">I’m Sunil, a full-stack developer. You deal with me directly — the person who writes the code also answers your WhatsApp.</p>
+      <p class="muted">No agency layers and no account managers. I take on a limited number of projects each month so each one gets proper attention.</p>
     </div>
   </div>
 </section>
 
-<section class="section section--soft" id="faq" aria-labelledby="faq-h">
-  <div class="container">
-    <div class="section-head"><span class="eyebrow">FAQ</span><h2 id="faq-h">Aksar puche jaane wale sawal</h2></div>
-    <div class="faq">
-      ${HOME_FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}
-    </div>
+<section class="sec" id="faq" aria-labelledby="faq-h">
+  <div class="wrap">
+    <div class="sec-head"><span class="mono">07 — Questions</span><h2 id="faq-h">Things people usually ask.</h2></div>
+    <div class="faq">${HOME_FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>
   </div>
 </section>
+${band}
+${contact()}`;
 
-${ctaStrip.replace('pt0', 'pb0')}
-${contactSection()}
-`;
-
-const faqSchema = (list) => ({
-  '@context': 'https://schema.org',
-  '@type': 'FAQPage',
-  mainEntity: list.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
-});
-
-// ---------- Industry page ----------
+// ---------------- Industry ----------------
 function industryBody(i) {
-  const typeMap = { 'clinic-website': 'Clinic / Doctor / Hospital', 'restaurant-website': 'Street food / Cafe / Restaurant', 'shop-website': 'Shop / Retail', 'salon-gym-coaching-website': 'Salon / Gym / Coaching', 'company-website': 'Company / Manufacturer' };
   return `
 <section class="hero">
-  <div class="container">
-    <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> › ${esc(i.name)}</nav>
-    <span class="eyebrow">${i.icon} ${esc(i.name)}</span>
+  <div class="wrap">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> / ${esc(i.name)}</nav>
     <h1>${esc(i.h1)}</h1>
-    <p class="lead wide">${esc(i.intro)}</p>
-    <div class="hero-cta">
-      <a class="btn btn--primary" href="#contact">Free plan paayein →</a>
-      <a class="btn btn--ghost" href="/#pricing">Pricing</a>
+    <p class="lede">${esc(i.intro)}</p>
+    <div class="actions"><a class="btn" href="#contact">Get a quote</a><a class="btn btn--line" href="/#prices">See prices</a></div>
+  </div>
+</section>
+<section class="sec">
+  <div class="wrap split">
+    <div><h3>What usually goes wrong</h3><ul class="checks">${i.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>
+    <div><h3>What your site will have</h3><ul class="checks">${i.includes.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></div>
+  </div>
+</section>
+<section class="sec sec--tint">
+  <div class="wrap">
+    <div class="sec-head"><span class="mono">Options</span><h2>One-time or managed.</h2></div>
+    <div class="offers">
+      <div class="offer"><span class="mono">Option A</span><h3>One-time build</h3><p class="muted">You own it and run it. From ₹4,999, paid once.</p></div>
+      <div class="offer"><span class="mono">Option B</span><h3>Fully managed</h3><p class="muted">Hosting, updates, enquiries and reports handled for you. From ₹999 a month.</p></div>
     </div>
   </div>
 </section>
-<section class="section">
-  <div class="container grid grid-2">
-    <div class="card"><h2 class="h2-sm">Problem jo hum solve karte hain</h2><ul class="ticks">${i.pains.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>
-    <div class="card"><h2 class="h2-sm">Aapki website mein kya hoga</h2><ul class="ticks">${i.features.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></div>
-  </div>
-</section>
-<section class="section section--soft">
-  <div class="container">
-    <div class="section-head"><h2>Do options</h2></div>
-    <div class="grid grid-2">
-      <div class="card"><h3>🧰 Build &amp; Handover</h3><p>Ek baar payment, website aapki. ₹4,999 se shuru.</p></div>
-      <div class="card"><h3>🚀 Fully Managed</h3><p>Hosting, updates, database, reports — sab humara. ₹999/month se.</p></div>
-    </div>
-  </div>
-</section>
-<section class="section">
-  <div class="container">
-    <div class="section-head"><h2>FAQ</h2></div>
+<section class="sec">
+  <div class="wrap">
+    <div class="sec-head"><span class="mono">Questions</span><h2>Common questions.</h2></div>
     <div class="faq">${i.faq.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>
   </div>
 </section>
-${contactSection(typeMap[i.slug])}`;
+${contact(i.type)}`;
 }
 
-// ---------- Privacy ----------
+// ---------------- Privacy / 404 ----------------
 const privacyBody = `
-<section class="section">
-  <div class="container prose">
-    <h1>Privacy Policy</h1>
-    <p class="small">Last updated: ${new Date().toISOString().slice(0, 10)}</p>
-    <p>${esc(SITE.brand)} ("we") respects your privacy. This page explains what we collect on ${SITE.url.replace('https://', '')} and why.</p>
-    <h2>What we collect</h2>
+<section class="sec">
+  <div class="wrap prose">
+    <p class="mono accent">Privacy</p>
+    <h1>Privacy policy</h1>
+    <p class="muted">Last updated ${new Date().toISOString().slice(0, 10)}</p>
+    <p>This site is run by ${esc(SITE.brand)}. This page explains what I collect and why, in plain language.</p>
+    <h2>What I collect</h2>
     <ul>
-      <li>Details you submit in our contact form: name, phone, email, business name, city and message.</li>
-      <li>Basic technical data (IP address, browser) to prevent spam and abuse.</li>
-      <li>Anonymous, cookie-free visit statistics via Cloudflare Web Analytics.</li>
+      <li>What you type into the enquiry form: name, phone, and optionally email, business name, city and message.</li>
+      <li>A one-way scrambled (hashed) version of your IP address, only to stop spam. I never store the IP itself.</li>
+      <li>Anonymous page-view counts from Cloudflare Web Analytics. No cookies, no ad tracking.</li>
     </ul>
-    <h2>How we use it</h2>
+    <h2>How it’s used</h2>
     <ul>
-      <li>Only to reply to your enquiry and provide our services.</li>
-      <li>We never sell or rent your data. We do not use advertising cookies.</li>
+      <li>Only to reply to your enquiry and, if you become a client, to provide the service.</li>
+      <li>I never sell, rent or share your details for marketing.</li>
     </ul>
-    <h2>Where it is stored</h2>
-    <p>Data is stored on Cloudflare (database) and Zoho Mail (email). Both use encryption in transit and at rest.</p>
+    <h2>Where it’s stored</h2>
+    <p>Enquiries are stored in a Cloudflare D1 database and sent to me by email through Zoho ZeptoMail. Both encrypt data in transit and at rest. Enquiries that don’t become projects are deleted after 12 months.</p>
     <h2>Your rights</h2>
-    <p>Under India's Digital Personal Data Protection Act, 2023 you can ask us to access, correct or delete your data. Email <a href="mailto:${SITE.email}">${SITE.email}</a> and we will act within 30 days.</p>
+    <p>Under India’s Digital Personal Data Protection Act, 2023 you can ask to see, correct or delete your data. Email <a href="mailto:${SITE.email}">${SITE.email}</a> and I’ll do it within 30 days.</p>
   </div>
 </section>`;
 
 const notFoundBody = `
-<section class="section">
-  <div class="container center">
-    <h1>404 — Page nahi mila</h1>
-    <p>Ye page shayad move ho gaya hai.</p>
-    <a class="btn btn--primary" href="/">Home pe jaayein</a>
+<section class="sec">
+  <div class="wrap center">
+    <p class="mono accent">404</p>
+    <h1>This page doesn’t exist.</h1>
+    <p class="muted">It may have moved. The home page is a good place to start.</p>
+    <a class="btn" href="/">Go to the home page</a>
   </div>
 </section>`;
 
-// ---------- Write ----------
-async function page(path, html) {
+// ---------------- Write ----------------
+async function write(path, html) {
   const file = path.endsWith('.html') ? join(OUT, path) : join(OUT, path, 'index.html');
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, html);
 }
 
-const pages = [];
-pages.push(['/', layout({
-  path: '/',
-  title: 'Website Design for Small Business, Clinics & Restaurants in India | Sunil Bishnoi',
-  description: 'Fast, secure, Google-ready websites for street food stalls, clinics, shops, salons and companies. Build & Handover from ₹4,999 or Fully Managed from ₹999/month.',
-  body: homeBody,
-  schema: [faqSchema(HOME_FAQ)],
-})]);
-
-for (const i of INDUSTRIES) {
-  pages.push([`/${i.slug}/`, layout({
+const pages = [
+  ['/', layout({
+    path: '/',
+    title: 'Websites for Small Businesses, Clinics & Restaurants in India | Sunil Bishnoi',
+    description: 'Fast, simple websites for food stalls, clinics, shops, salons and companies. One-time build from ₹4,999, or fully managed from ₹999 a month.',
+    body: homeBody,
+    schema: [faqSchema(HOME_FAQ)],
+  })],
+  ...INDUSTRIES.map((i) => [`/${i.slug}/`, layout({
     path: `/${i.slug}/`,
     title: `${i.title} | ${SITE.brand}`,
-    description: `${i.intro.slice(0, 150)}…`,
+    description: i.intro.length > 155 ? i.intro.slice(0, i.intro.lastIndexOf(' ', 152)) + '…' : i.intro,
     body: industryBody(i),
     schema: [
       faqSchema(i.faq),
       { '@context': 'https://schema.org', '@type': 'Service', serviceType: i.title, provider: { '@id': `${SITE.url}/#business` }, areaServed: 'India', offers: { '@type': 'Offer', priceCurrency: 'INR', price: '4999' } },
-      { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Home', item: SITE.url + '/' }, { '@type': 'ListItem', position: 2, name: i.name, item: `${SITE.url}/${i.slug}/` }] },
+      { '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE.url}/` }, { '@type': 'ListItem', position: 2, name: i.name, item: `${SITE.url}/${i.slug}/` }] },
     ],
-  })]);
-}
-pages.push(['/privacy/', layout({ path: '/privacy/', title: `Privacy Policy | ${SITE.brand}`, description: 'How we collect, use and protect your data.', body: privacyBody })]);
+  })]),
+  ['/privacy/', layout({ path: '/privacy/', title: `Privacy policy | ${SITE.brand}`, description: 'What data this site collects, why, and how to have it deleted.', body: privacyBody })],
+];
 
-for (const [p, html] of pages) await page(p, html);
-await page('404.html', layout({ path: '/404', title: `Page not found | ${SITE.brand}`, description: 'Page not found.', body: notFoundBody }).replace('<head>', '<head>\n<meta name="robots" content="noindex">'));
+for (const [p, html] of pages) await write(p, html);
+await write('404.html', layout({ path: '/404', title: `Page not found | ${SITE.brand}`, description: 'Page not found.', body: notFoundBody, noindex: true }));
 
 const today = new Date().toISOString().slice(0, 10);
 await writeFile(join(OUT, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>

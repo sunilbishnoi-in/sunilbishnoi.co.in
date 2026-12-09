@@ -22,17 +22,22 @@ Phir **Deployments → Retry deployment**.
 Pages project → **Custom domains** → `sunilbishnoi.co.in` aur `www.sunilbishnoi.co.in` add karo (domain Cloudflare pe hai, DNS apne aap ban jayega).
 Phir **SSL/TLS → Full (strict)**, **Always Use HTTPS = On**, **Security → Bots → Bot Fight Mode = On**.
 
-## 4. Zoho Mail alerts (har lead pe email)
-1. https://api-console.zoho.in → **Self Client** → Client ID + Secret copy karo
-2. Self Client → **Generate Code**, scope: `ZohoMail.messages.CREATE,ZohoMail.accounts.READ`, duration 10 min
-3. Us code se refresh token lo (PowerShell):
-   ```powershell
-   Invoke-RestMethod -Method Post "https://accounts.zoho.in/oauth/v2/token?grant_type=authorization_code&client_id=CLIENT_ID&client_secret=CLIENT_SECRET&code=CODE"
-   ```
-4. Account ID: `Invoke-RestMethod https://mail.zoho.in/api/accounts -Headers @{Authorization="Zoho-oauthtoken ACCESS_TOKEN"}` → `accountId`
-5. Pages → **Settings → Variables and Secrets** (type **Secret**):
-   `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REFRESH_TOKEN`, `ZOHO_ACCOUNT_ID`, `ZOHO_FROM` (hello@sunilbishnoi.co.in), `LEAD_NOTIFY_TO` (jahan alert chahiye), `IP_SALT` (koi bhi random text)
-6. Zoho Mail admin → domain ke **SPF, DKIM, DMARC** records Cloudflare DNS mein add karo.
+## 4. Emails with ZeptoMail (lead alert to you + confirmation to the customer)
+1. https://zeptomail.zoho.in → sign in with your Zoho account → **Add Mail Agent** (name: `website`)
+2. **Domains → Add domain** `sunilbishnoi.co.in` → copy the **DKIM** and **CNAME (bounce)** records into Cloudflare DNS (proxy OFF / grey cloud) → **Verify**
+3. Mail Agent → **SMTP/API → API** → copy the **Send Mail token**
+4. Pages project → **Settings → Variables and Secrets**:
+   | Name | Type | Value |
+   |---|---|---|
+   | `IP_SALT` | Secret | any long random text (required — form refuses to work without it) |
+   | `ZEPTOMAIL_TOKEN` | Secret | the Send Mail token |
+   | `MAIL_FROM` | Text | `hello@sunilbishnoi.co.in` |
+   | `MAIL_FROM_NAME` | Text | `Sunil Bishnoi` |
+   | `LEAD_NOTIFY_TO` | Text | the inbox where you want new enquiries |
+5. Add an SPF record if you don't have one: TXT `@` → `v=spf1 include:zeptomail.in include:zoho.in ~all`, and DMARC: TXT `_dmarc` → `v=DMARC1; p=quarantine; rua=mailto:hello@sunilbishnoi.co.in`
+6. Redeploy. Each lead row in D1 has `mail_status` (`both-sent`, `alert-sent`, `skipped`, `failed`) so you can see if an email didn't go out.
+
+Email designs: open `docs/email-preview/owner.html` and `customer.html` in a browser.
 
 ## 5. Turnstile (spam protection)
 Cloudflare → **Turnstile → Add widget** → domain `sunilbishnoi.co.in`.
@@ -49,7 +54,19 @@ Cloudflare → **Turnstile → Add widget** → domain `sunilbishnoi.co.in`.
 - Google Business Profile banao ("Website designer")
 
 ## Leads kaise dekhein
-Cloudflare → D1 → `sb-leads` → Console: `SELECT * FROM leads ORDER BY id DESC;`
+Cloudflare → D1 → `sb-leads` → Console:
+```sql
+SELECT ref, created_at, name, phone, type, plan, city, mail_status FROM leads ORDER BY id DESC LIMIT 50;
+UPDATE leads SET status = 'contacted' WHERE ref = 'SB-2612-0001';
+```
+
+## Database security (already in place)
+- STRICT table with length and value checks on every column
+- Only parameterised queries (no SQL injection possible)
+- IPs stored only as salted SHA-256 hashes
+- 5 enquiries per IP per 10 min, repeat enquiries from the same phone merged for 30 min
+- Old enquiries auto-deleted after 12 months (except `won`)
+- Turn on **2FA** on your Cloudflare account — whoever logs in there can read the leads
 
 ## Local chalana
 ```powershell
