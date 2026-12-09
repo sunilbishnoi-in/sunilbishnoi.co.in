@@ -5,7 +5,9 @@ const NEED = { new: 'New website', redo: 'Redo website', shop: 'Orders / booking
 const PLAN = { build: 'One-time', managed: 'Managed', 'not-sure': 'Not sure' };
 const LEAD_STATUS = ['new', 'contacted', 'quoted', 'won', 'lost'];
 const STAGES = ['onboarding', 'design', 'build', 'live', 'paused', 'cancelled'];
+const MAIL = { pending: 'Sending…', skipped: 'Not sent', 'alert-sent': 'Sent to you', 'both-sent': 'Sent to both', failed: 'Failed' };
 let me = null;
+let newCount = 0;
 
 // ---------- tiny DOM helper ----------
 function h(tag, props = {}, ...kids) {
@@ -14,17 +16,18 @@ function h(tag, props = {}, ...kids) {
     if (v == null || v === false) continue;
     if (k === 'class') el.className = v;
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (k === 'text') el.textContent = v;
+    else if (k === 'style') el.style.cssText = v; // CSSOM, allowed by the CSP (no inline style attributes)
     else el.setAttribute(k, v === true ? '' : v);
   }
   for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   return el;
 }
-const svgLogo = () => {
+const svgLogo = (cls) => {
   const ns = 'http://www.w3.org/2000/svg';
   const s = document.createElementNS(ns, 'svg');
   s.setAttribute('viewBox', '0 0 32 32');
   s.setAttribute('aria-hidden', 'true');
+  if (cls) s.setAttribute('class', cls);
   const add = (t, a) => { const e = document.createElementNS(ns, t); for (const [k, v] of Object.entries(a)) e.setAttribute(k, v); s.append(e); };
   add('rect', { width: 32, height: 32, rx: 7, fill: '#c6613f' });
   add('path', { d: 'M7 22h18', stroke: '#faf9f5', 'stroke-width': 2.5, 'stroke-linecap': 'round' });
@@ -33,17 +36,35 @@ const svgLogo = () => {
 };
 
 const rupees = (p) => '₹' + Math.round((p || 0) / 100).toLocaleString('en-IN');
-const when = (utc) => (utc ? new Date(utc.replace(' ', 'T') + (utc.length > 10 ? 'Z' : '')).toLocaleString('en-IN', { dateStyle: 'medium', ...(utc.length > 10 ? { timeStyle: 'short' } : {}) }) : '—');
-const badge = (s, label) => h('span', { class: `badge b-${s}` }, label || s);
+// Times in IST as dd-mm-yyyy hh:mm:ss; plain dates (due dates) as dd-mm-yyyy.
+const IST = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+const when = (utc) => {
+  if (!utc) return '—';
+  if (utc.length <= 10) return utc.split('-').reverse().join('-');
+  const p = Object.fromEntries(IST.formatToParts(new Date(utc.replace(' ', 'T') + 'Z')).map((x) => [x.type, x.value]));
+  return `${p.day}-${p.month}-${p.year} ${p.hour}:${p.minute}:${p.second}`;
+};
+const ago = (utc) => {
+  if (!utc) return '';
+  const s = (Date.now() - new Date(utc.replace(' ', 'T') + 'Z').getTime()) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+};
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const badge = (s, label) => h('span', { class: `badge b-${s}` }, label || cap(s));
 const today = () => new Date().toISOString().slice(0, 10);
 
-function toast(msg) {
-  const t = h('div', { class: 'toast', role: 'status' }, msg);
+function toast(msg, bad = false) {
+  document.querySelectorAll('.toast').forEach((t) => t.remove());
+  const t = h('div', { class: `toast${bad ? ' toast--bad' : ''}`, role: 'status' }, msg);
   document.body.append(t);
-  setTimeout(() => t.remove(), 2500);
+  setTimeout(() => t.remove(), 3200);
 }
 
 // ---------- API ----------
+const PUBLIC = ['login', 'forgot', 'reset'];
 async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch('/api/admin/' + path, {
     method,
@@ -52,138 +73,257 @@ async function api(path, { method = 'GET', body } = {}) {
     credentials: 'same-origin',
   });
   const out = await res.json().catch(() => ({ ok: false, error: 'Unexpected response.' }));
-  if (res.status === 401 && path !== 'login') { me = null; location.hash = '#/login'; throw new Error('Please log in.'); }
+  if (res.status === 401 && !PUBLIC.includes(path)) { me = null; location.hash = '#/login'; throw new Error('Please log in.'); }
   if (!res.ok || !out.ok) throw new Error(out.error || 'Request failed.');
   return out;
+}
+// Runs an action with a busy button and shows errors as a toast.
+async function busy(btn, fn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = 'Working…';
+  try { await fn(); } catch (x) { toast(x.message, true); } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = label; } }
 }
 
 // ---------- layout ----------
 const NAV = [['#/', 'Dashboard'], ['#/leads', 'Enquiries'], ['#/clients', 'Clients'], ['#/invoices', 'Invoices'], ['#/activity', 'Activity'], ['#/settings', 'Settings']];
-function shell(title, actions, ...content) {
-  const current = '#/' + (location.hash.slice(2).split('/')[0] || '');
+function shell(title, sub, actions, ...content) {
+  const current = '#/' + (location.hash.slice(2).split(/[/?]/)[0] || '');
   app.replaceChildren(
     h('div', { class: 'shell' },
-      h('nav', { class: 'side', 'aria-label': 'Admin' },
-        h('div', { class: 'brand' }, svgLogo(), 'Admin'),
-        NAV.map(([href, label]) => h('a', { href, 'aria-current': href === current ? 'page' : null }, label)),
-        h('div', { class: 'who' }, me?.email || '')),
+      h('aside', { class: 'side' },
+        h('a', { class: 'brand', href: '#/' }, svgLogo(), h('span', {}, 'Sunil Bishnoi', h('small', {}, 'Admin'))),
+        h('nav', { class: 'menu', 'aria-label': 'Admin' },
+          NAV.map(([href, label]) => h('a', { href, 'aria-current': href === current ? 'page' : null }, label,
+            href === '#/leads' && newCount ? h('span', { class: 'count', 'aria-label': `${newCount} new` }, newCount) : null))),
+        h('div', { class: 'who' }, h('span', {}, me?.email || ''),
+          h('button', { class: 'link', type: 'button', onclick: logout }, 'Log out'))),
       h('main', { class: 'main' },
-        h('div', { class: 'bar' }, h('h1', {}, title), actions ? h('div', { class: 'tools' }, actions) : null),
+        h('header', { class: 'bar' },
+          h('div', {}, h('h1', {}, title), sub ? h('p', { class: 'sub' }, sub) : null),
+          actions ? h('div', { class: 'tools' }, actions) : null),
         ...content))
   );
   document.title = `${title} · Admin`;
+  window.scrollTo(0, 0);
 }
 const errorBox = () => h('div', { class: 'err', role: 'alert' });
+async function logout() { try { await api('logout', { method: 'POST' }); } catch { /* ignore */ } me = null; location.hash = '#/login'; }
 
-// ---------- pages ----------
+// ---------- public pages: login / forgot / reset ----------
+function authCard(title, intro, ...kids) {
+  app.replaceChildren(h('div', { class: 'auth' },
+    h('div', { class: 'auth-card' }, svgLogo('logo'), h('h1', {}, title), intro ? h('p', { class: 'sub' }, intro) : null, ...kids),
+    h('p', { class: 'auth-foot' }, h('a', { href: '/' }, '← Back to website'))));
+  document.title = `${title} · Admin`;
+}
+
 function loginPage() {
   const err = errorBox();
   const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true });
   const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
-  const btn = h('button', { class: 'btn', type: 'submit' }, 'Log in');
+  const btn = h('button', { class: 'btn btn--block', type: 'submit' }, 'Log in');
+  authCard('Welcome back', 'Log in to manage enquiries, clients and invoices.',
+    h('form', {
+      class: 'stack',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        err.textContent = '';
+        btn.disabled = true;
+        try {
+          await api('login', { method: 'POST', body: { email: email.value, password: password.value } });
+          me = await api('me');
+          location.hash = '#/';
+        } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
+      },
+    }, err, h('label', {}, 'Email', email),
+      h('label', {}, h('span', { class: 'row' }, 'Password', h('a', { href: '#/forgot', class: 'small' }, 'Forgot password?')), password), btn));
+  email.focus();
+}
+
+function forgotPage() {
+  const err = errorBox();
+  const email = h('input', { type: 'email', autocomplete: 'username', required: true });
+  const btn = h('button', { class: 'btn btn--block', type: 'submit' }, 'Send reset link');
   const form = h('form', {
+    class: 'stack',
     onsubmit: async (e) => {
       e.preventDefault();
       err.textContent = '';
       btn.disabled = true;
       try {
-        await api('login', { method: 'POST', body: { email: email.value, password: password.value } });
-        me = await api('me');
-        location.hash = '#/';
-        route();
+        await api('forgot', { method: 'POST', body: { email: email.value } });
+        form.replaceWith(h('div', { class: 'notice' }, h('b', {}, 'Check your inbox. '), `If ${email.value} is the admin email, a reset link is on its way. It works once and expires in 30 minutes.`));
       } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
     },
-  }, svgLogo(), h('h1', {}, 'Admin login'), err, h('label', {}, 'Email', email), h('label', {}, 'Password', password), btn);
-  form.querySelector('svg').classList.add('logo');
-  app.replaceChildren(h('div', { class: 'login' }, form));
-  document.title = 'Login · Admin';
+  }, err, h('label', {}, 'Admin email', email), btn, h('a', { href: '#/login', class: 'small center' }, 'Back to login'));
+  authCard('Reset your password', 'Enter your admin email and you’ll get a link to choose a new password.', form);
   email.focus();
+}
+
+function resetPage(token) {
+  const err = errorBox();
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 12 });
+  const pw2 = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 12 });
+  const btn = h('button', { class: 'btn btn--block', type: 'submit' }, 'Save new password');
+  authCard('Choose a new password', 'At least 12 characters, with letters and a number.',
+    h('form', {
+      class: 'stack',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        err.textContent = '';
+        if (pw.value !== pw2.value) { err.textContent = 'The two passwords don’t match.'; return; }
+        btn.disabled = true;
+        try {
+          await api('reset', { method: 'POST', body: { token, password: pw.value } });
+          history.replaceState(null, '', '#/login');
+          loginPage();
+          toast('Password changed. Log in with your new password.');
+        } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
+      },
+    }, err, h('label', {}, 'New password', pw), h('label', {}, 'Type it again', pw2), btn));
+  pw.focus();
+}
+
+// ---------- dashboard ----------
+function monthChart(months) {
+  const list = [];
+  const d = new Date();
+  for (let i = 5; i >= 0; i--) {
+    const x = new Date(d.getFullYear(), d.getMonth() - i, 1);
+    const key = `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`;
+    const row = months.find((m) => m.m === key) || { n: 0, won: 0 };
+    list.push({ label: x.toLocaleString('en-IN', { month: 'short' }), n: row.n, won: row.won || 0 });
+  }
+  const max = Math.max(1, ...list.map((m) => m.n));
+  return h('div', { class: 'chart', role: 'img', 'aria-label': 'Enquiries per month: ' + list.map((m) => `${m.label} ${m.n}`).join(', ') },
+    list.map((m) => h('div', { class: 'col' },
+      h('span', { class: 'val' }, m.n),
+      h('div', { class: 'bar-wrap' }, h('div', { class: 'bar-fill', style: `height:${Math.max(m.n ? 6 : 0, (m.n / max) * 100)}%` }, m.won ? h('div', { class: 'bar-won', style: `height:${(m.won / m.n) * 100}%` }) : null)),
+      h('span', { class: 'lab' }, m.label))));
 }
 
 async function dashboardPage() {
   const d = await api('dashboard');
-  const stat = (label, value, sub, warn) => h('div', { class: `card stat${warn ? ' warn' : ''}` }, h('small', {}, label), h('b', {}, value), sub ? h('span', {}, sub) : null);
-  shell('Dashboard', null,
+  newCount = d.leads.new || 0;
+  const stat = (label, value, sub, tone, href) => h('a', { class: `card stat${tone ? ' stat--' + tone : ''}`, href }, h('small', {}, label), h('b', {}, value), sub ? h('span', {}, sub) : null);
+  const hour = new Date().getHours();
+  const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  shell(greet, new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }), null,
+    !d.mail ? h('div', { class: 'alert' }, h('b', {}, 'Emails are off. '), 'Add ZEPTOMAIL_TOKEN and MAIL_FROM in Cloudflare → sunilbishnoi → Settings → Variables, then redeploy. ', h('a', { href: '#/settings' }, 'Test email')) : null,
     h('div', { class: 'stats' },
-      stat('New enquiries', d.leads.new ?? 0, `${d.leads.open ?? 0} in progress`),
-      stat('Last 30 days', d.leads.last30 ?? 0, `${d.leads.won30 ?? 0} won`),
-      stat('Monthly recurring', rupees(d.clients.mrr_paise), `${d.clients.live ?? 0} live · ${d.clients.in_progress ?? 0} in progress`),
-      stat('Unpaid invoices', rupees(d.money.unpaid_paise), d.overdue.n ? `${d.overdue.n} overdue (${rupees(d.overdue.paise)})` : `${rupees(d.money.paid_month_paise)} received this month`, d.overdue.n > 0)),
+      stat('New enquiries', d.leads.new ?? 0, `${d.leads.open ?? 0} in progress`, d.leads.new ? 'hot' : null, '#/leads?status=new'),
+      stat('Last 30 days', d.leads.last30 ?? 0, `${d.leads.won30 ?? 0} won`, null, '#/leads'),
+      stat('Monthly income', rupees(d.clients.mrr_paise), `${d.clients.live ?? 0} live · ${d.clients.in_progress ?? 0} in progress`, null, '#/clients'),
+      stat('Unpaid', rupees(d.money.unpaid_paise), d.overdue.n ? `${d.overdue.n} overdue · ${rupees(d.overdue.paise)}` : `${rupees(d.money.paid_month_paise)} received this month`, d.overdue.n ? 'warn' : null, d.overdue.n ? '#/invoices?status=overdue' : '#/invoices')),
     h('div', { class: 'cols' },
-      h('div', { class: 'card' }, h('h2', {}, 'Latest enquiries'),
-        d.recent.length ? table(['Ref', 'Name', 'Needs', 'Status'], d.recent.map((l) => ({ href: `#/leads/${l.id}`, cells: [l.ref, h('span', {}, l.name, h('span', { class: 'sub' }, when(l.created_at))), NEED[l.need], badge(l.status)] }))) : h('p', { class: 'empty' }, 'No enquiries yet.')),
-      h('div', { class: 'card' }, h('h2', {}, 'Quick actions'),
-        h('div', { class: 'stack' },
-          h('a', { class: 'btn btn--ghost', href: '#/leads?status=new' }, 'Reply to new enquiries'),
-          h('a', { class: 'btn btn--ghost', href: '#/invoices?status=overdue' }, 'Chase overdue invoices'),
-          h('a', { class: 'btn btn--ghost', href: '#/clients/new' }, 'Add a client')))));
+      h('section', { class: 'card' },
+        h('div', { class: 'card-head' }, h('h2', {}, 'Latest enquiries'), h('a', { href: '#/leads', class: 'small' }, 'See all')),
+        d.recent.length
+          ? h('ul', { class: 'list' }, d.recent.map((l) => h('li', {}, h('a', { href: `#/leads/${l.id}` },
+            h('span', { class: 'avatar', 'aria-hidden': 'true' }, l.name[0].toUpperCase()),
+            h('span', { class: 'grow' }, h('b', {}, l.name), h('small', {}, `${NEED[l.need]} · ${ago(l.created_at)}`)),
+            badge(l.status)))))
+          : h('p', { class: 'empty' }, 'No enquiries yet. They’ll appear here the moment someone fills the form.')),
+      h('div', { class: 'stack' },
+        h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Enquiries per month'), h('span', { class: 'legend' }, h('i', {}), 'won')), monthChart(d.months)),
+        h('section', { class: 'card' },
+          h('div', { class: 'card-head' }, h('h2', {}, 'Waiting for payment'), h('a', { href: '#/invoices?status=sent', class: 'small' }, 'All')),
+          d.due.length
+            ? h('ul', { class: 'list' }, d.due.map((i) => h('li', {}, h('a', { href: `#/clients/${i.client_id}` },
+              h('span', { class: 'grow' }, h('b', {}, i.client_name), h('small', {}, `${i.number} · due ${when(i.due_date)}`)),
+              h('b', { class: i.due_date < today() ? 'neg' : '' }, rupees(i.amount_paise))))))
+            : h('p', { class: 'empty' }, 'Nothing unpaid.')))));
 }
 
+// ---------- tables (cards on phones) ----------
 function table(headers, rows, numericCols = []) {
   return h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, headers.map((t, i) => h('th', { class: numericCols.includes(i) ? 'num' : null }, t)))),
-    h('tbody', {}, rows.map((r) => h('tr', { 'data-href': r.href || null, onclick: r.href ? () => (location.hash = r.href) : null },
-      r.cells.map((c, i) => h('td', { class: numericCols.includes(i) ? 'num' : null }, c ?? '—')))))));
+    h('tbody', {}, rows.map((r) => h('tr', { 'data-href': r.href || null, tabindex: r.href ? '0' : null, onclick: r.href ? () => (location.hash = r.href) : null, onkeydown: r.href ? (e) => { if (e.key === 'Enter') location.hash = r.href; } : null },
+      r.cells.map((c, i) => h('td', { class: numericCols.includes(i) ? 'num' : null, 'data-label': headers[i] || null }, c ?? '—')))))));
 }
 
-function filterBar(param, options, current, base) {
+function filterBar(param, options, current, base, counts = {}) {
   return h('div', { class: 'seg', role: 'group', 'aria-label': 'Filter' },
-    [['', 'All'], ...options].map(([v, label]) => h('button', { type: 'button', 'aria-pressed': String((current || '') === v), onclick: () => (location.hash = v ? `${base}?${param}=${v}` : base) }, label)));
+    [['', 'All'], ...options].map(([v, label]) => h('button', { type: 'button', 'aria-pressed': String((current || '') === v), onclick: () => (location.hash = v ? `${base}?${param}=${v}` : base) },
+      label, counts[v] ? h('span', { class: 'n' }, counts[v]) : null)));
 }
 
+// ---------- enquiries ----------
 async function leadsPage(params) {
   const status = params.get('status') || '';
   const q = params.get('q') || '';
   const qs = new URLSearchParams({ ...(status && { status }), ...(q && { q }) });
-  const { leads } = await api('leads?' + qs);
-  const search = h('input', { class: 'search', type: 'search', placeholder: 'Search name, phone, city…', value: q, 'aria-label': 'Search' });
-  search.addEventListener('keydown', (e) => { if (e.key === 'Enter') location.hash = `#/leads?${new URLSearchParams({ ...(status && { status }), q: search.value })}`; });
-  shell('Enquiries', [search, h('a', { class: 'btn btn--ghost', href: '/api/admin/leads.csv' }, 'Export CSV')],
+  const { leads, counts } = await api('leads?' + qs);
+  newCount = counts.new || 0;
+  const search = h('input', { class: 'search', type: 'search', placeholder: 'Search name, phone, city…', value: q, 'aria-label': 'Search enquiries' });
+  const go = () => (location.hash = `#/leads?${new URLSearchParams({ ...(status && { status }), ...(search.value && { q: search.value }) })}`);
+  search.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  shell('Enquiries', `${total} total · ${counts.new || 0} new`, [search, h('a', { class: 'btn btn--ghost', href: '/api/admin/leads.csv' }, 'Export CSV')],
     h('div', { class: 'stack' },
-      filterBar('status', LEAD_STATUS.map((s) => [s, s[0].toUpperCase() + s.slice(1)]), status, '#/leads'),
+      filterBar('status', LEAD_STATUS.map((s) => [s, cap(s)]), status, '#/leads', counts),
       leads.length
-        ? table(['Ref', 'Name', 'Phone', 'Needs', 'Option', 'Status', 'Email'], leads.map((l) => ({ href: `#/leads/${l.id}`, cells: [l.ref, h('span', {}, l.name, h('span', { class: 'sub' }, [l.business, l.city].filter(Boolean).join(' · ') || when(l.created_at))), l.phone, NEED[l.need], PLAN[l.plan], badge(l.status), badge(l.mail_status)] })))
-        : h('div', { class: 'card empty' }, 'No enquiries match.')));
+        ? table(['Name', 'Phone', 'Needs', 'Option', 'Status', 'Email', 'Received'], leads.map((l) => ({
+          href: `#/leads/${l.id}`,
+          cells: [h('span', { class: 'cell-main' }, h('b', {}, l.name), h('small', {}, [l.business, l.city].filter(Boolean).join(' · ') || l.ref)), l.phone, NEED[l.need], PLAN[l.plan], badge(l.status), badge(l.mail_status, MAIL[l.mail_status]), ago(l.created_at)],
+        })))
+        : h('div', { class: 'card empty' }, q || status ? 'No enquiries match.' : 'No enquiries yet.')));
 }
 
 async function leadPage(id) {
   const { lead: l, notes } = await api(`leads/${id}`);
-  const err = errorBox();
-  const wa = 'https://wa.me/' + (l.phone.replace(/\D/g, '').replace(/^0+/, '').replace(/^(\d{10})$/, '91$1'));
-  const setStatus = async (s) => { try { await api(`leads/${id}`, { method: 'PATCH', body: { status: s } }); toast('Status updated'); leadPage(id); } catch (x) { err.textContent = x.message; } };
+  const digits = l.phone.replace(/\D/g, '').replace(/^0+/, '');
+  const wa = 'https://wa.me/' + (digits.length === 10 ? '91' + digits : digits) + '?text=' + encodeURIComponent(`Hi ${l.name.split(' ')[0]}, this is Sunil — thanks for your website enquiry.`);
+  const setStatus = async (s) => { try { await api(`leads/${id}`, { method: 'PATCH', body: { status: s } }); toast(`Marked as ${s}`); leadPage(id); } catch (x) { toast(x.message, true); } };
   const note = h('textarea', { maxlength: 2000, placeholder: 'Call notes, quote sent, next step…', 'aria-label': 'New note' });
   const dl = (pairs) => h('dl', { class: 'dl' }, pairs.filter(([, v]) => v).map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
-  shell(l.name, [
-    h('a', { class: 'btn btn--ghost', href: wa, target: '_blank', rel: 'noopener noreferrer' }, 'WhatsApp'),
+  const resendBtn = h('button', { class: 'btn btn--ghost btn--sm', type: 'button' }, 'Send emails again');
+  resendBtn.addEventListener('click', () => busy(resendBtn, async () => { await api(`leads/${id}/resend`, { method: 'POST' }); toast('Emails sent'); leadPage(id); }));
+  const convertBtn = h('button', { class: 'btn', type: 'button' }, 'Convert to client');
+  convertBtn.addEventListener('click', () => busy(convertBtn, async () => { const r = await api(`leads/${id}/convert`, { method: 'POST' }); toast('Client created'); location.hash = `#/clients/${r.clientId}`; }));
+
+  shell(l.name, `${l.ref} · received ${when(l.created_at)}`, [
+    h('a', { class: 'btn btn--wa', href: wa, target: '_blank', rel: 'noopener noreferrer' }, 'WhatsApp'),
     h('a', { class: 'btn btn--ghost', href: 'tel:' + l.phone.replace(/[^\d+]/g, '') }, 'Call'),
-    l.client_id ? h('a', { class: 'btn', href: `#/clients/${l.client_id}` }, 'Open client') : h('button', { class: 'btn', onclick: async () => { try { const r = await api(`leads/${id}/convert`, { method: 'POST' }); toast('Client created'); location.hash = `#/clients/${r.clientId}`; } catch (x) { err.textContent = x.message; } } }, 'Convert to client'),
+    l.email ? h('a', { class: 'btn btn--ghost', href: 'mailto:' + l.email }, 'Email') : null,
+    l.client_id ? h('a', { class: 'btn', href: `#/clients/${l.client_id}` }, 'Open client') : convertBtn,
   ],
+    h('a', { class: 'back', href: '#/leads' }, '← All enquiries'),
     h('div', { class: 'cols' },
       h('div', { class: 'stack' },
-        err,
-        h('div', { class: 'card' }, h('h2', {}, 'Details'),
-          dl([['Reference', l.ref], ['Received', when(l.created_at)], ['Phone', l.phone], ['Email', l.email], ['Business', l.business], ['City', l.city], ['Needs', NEED[l.need]], ['Option', PLAN[l.plan]], ['Message', l.message], ['Page', l.page], ['Country', l.country], ['Email sent', l.mail_status]])),
-        h('div', { class: 'card' }, h('h2', {}, 'Notes'),
-          h('form', { class: 'stack', onsubmit: async (e) => { e.preventDefault(); if (!note.value.trim()) return; try { await api(`leads/${id}/notes`, { method: 'POST', body: { body: note.value } }); leadPage(id); } catch (x) { err.textContent = x.message; } } },
-            note, h('div', {}, h('button', { class: 'btn', type: 'submit' }, 'Add note'))),
-          notes.length ? h('ul', { class: 'notes' }, notes.map((n) => h('li', {}, h('small', {}, `${when(n.created_at)} · ${n.author || 'admin'}`), n.body))) : null)),
+        h('section', { class: 'card' }, h('h2', {}, 'Details'),
+          dl([['Phone', l.phone], ['Email', l.email], ['Business', l.business], ['City', l.city], ['Needs', NEED[l.need]], ['Option', PLAN[l.plan]], ['Message', l.message], ['Country', l.country]])),
+        h('section', { class: 'card' }, h('h2', {}, 'Notes'),
+          h('form', { class: 'stack', onsubmit: async (e) => { e.preventDefault(); if (!note.value.trim()) return; try { await api(`leads/${id}/notes`, { method: 'POST', body: { body: note.value } }); toast('Note added'); leadPage(id); } catch (x) { toast(x.message, true); } } },
+            note, h('div', {}, h('button', { class: 'btn btn--sm', type: 'submit' }, 'Add note'))),
+          notes.length ? h('ul', { class: 'notes' }, notes.map((n) => h('li', {}, h('small', {}, `${when(n.created_at)} · ${n.author || 'admin'}`), n.body))) : h('p', { class: 'empty small' }, 'No notes yet.'))),
       h('div', { class: 'stack' },
-        h('div', { class: 'card' }, h('h2', {}, 'Status'),
-          h('div', { class: 'seg', role: 'group', 'aria-label': 'Status' }, LEAD_STATUS.map((s) => h('button', { type: 'button', 'aria-pressed': String(l.status === s), onclick: () => setStatus(s) }, s)))),
-        h('div', { class: 'card' }, h('h2', {}, 'Delete'),
-          h('p', { class: 'sub' }, 'Removes this enquiry and its notes for good (e.g. if the person asks you to delete their data).'),
-          h('button', { class: 'btn btn--danger', onclick: async () => { if (!confirm(`Delete enquiry ${l.ref}? This can’t be undone.`)) return; await api(`leads/${id}`, { method: 'DELETE' }); toast('Deleted'); location.hash = '#/leads'; } }, 'Delete enquiry')))));
+        h('section', { class: 'card' }, h('h2', {}, 'Status'),
+          h('div', { class: 'pipeline', role: 'group', 'aria-label': 'Status' }, LEAD_STATUS.map((s) => h('button', { type: 'button', class: `p-${s}`, 'aria-pressed': String(l.status === s), onclick: () => setStatus(s) }, cap(s))))),
+        h('section', { class: 'card' }, h('h2', {}, 'Emails'),
+          h('p', {}, badge(l.mail_status, MAIL[l.mail_status])),
+          l.mail_error ? h('p', { class: 'mail-err' }, l.mail_error) : null,
+          h('p', { class: 'sub small' }, l.email ? 'A confirmation goes to the customer and an alert to you.' : 'No customer email given — only the alert to you.'),
+          resendBtn),
+        h('section', { class: 'card card--danger' }, h('h2', {}, 'Delete'),
+          h('p', { class: 'sub small' }, 'Removes this enquiry and its notes for good (e.g. if the person asks you to delete their data).'),
+          h('button', { class: 'btn btn--danger btn--sm', onclick: async () => { if (!confirm(`Delete enquiry ${l.ref}? This can’t be undone.`)) return; await api(`leads/${id}`, { method: 'DELETE' }); toast('Deleted'); location.hash = '#/leads'; } }, 'Delete enquiry')))));
 }
 
+// ---------- clients ----------
 async function clientsPage(params) {
   const stage = params.get('stage') || '';
   const { clients } = await api('clients');
   const list = stage ? clients.filter((c) => c.stage === stage) : clients;
-  shell('Clients', [h('a', { class: 'btn', href: '#/clients/new' }, 'Add client')],
+  const counts = {};
+  clients.forEach((c) => { counts[c.stage] = (counts[c.stage] || 0) + 1; });
+  shell('Clients', `${clients.length} total`, [h('a', { class: 'btn', href: '#/clients/new' }, '+ Add client')],
     h('div', { class: 'stack' },
-      filterBar('stage', STAGES.map((s) => [s, s[0].toUpperCase() + s.slice(1)]), stage, '#/clients'),
+      filterBar('stage', STAGES.map((s) => [s, cap(s)]), stage, '#/clients', counts),
       list.length
-        ? table(['Client', 'Plan', 'Stage', 'Domain', 'Monthly', 'Unpaid'], list.map((c) => ({ href: `#/clients/${c.id}`, cells: [h('span', {}, c.name, h('span', { class: 'sub' }, [c.business, c.city].filter(Boolean).join(' · '))), PLAN[c.plan], badge(c.stage), c.domain, c.plan === 'managed' ? rupees(c.monthly_fee_paise) : '—', c.due_paise ? rupees(c.due_paise) : '—'] })), [4, 5])
+        ? table(['Client', 'Plan', 'Stage', 'Domain', 'Monthly', 'Unpaid'], list.map((c) => ({ href: `#/clients/${c.id}`, cells: [h('span', { class: 'cell-main' }, h('b', {}, c.name), h('small', {}, [c.business, c.city].filter(Boolean).join(' · '))), PLAN[c.plan], badge(c.stage), c.domain, c.plan === 'managed' ? rupees(c.monthly_fee_paise) : '—', c.due_paise ? h('b', { class: 'neg' }, rupees(c.due_paise)) : '—'] })), [4, 5])
         : h('div', { class: 'card empty' }, 'No clients yet. Convert an enquiry or add one.')));
 }
 
@@ -194,55 +334,64 @@ async function clientPage(id) {
   const err = errorBox();
   const f = (name, label, attrs = {}) => h('label', {}, label, h('input', { name, value: c[name] ?? '', ...attrs }));
   const sel = (name, label, opts) => h('label', {}, label, h('select', { name }, opts.map(([v, t]) => h('option', { value: v, selected: c[name] === v }, t))));
+  const save = h('button', { class: 'btn', type: 'submit' }, isNew ? 'Add client' : 'Save changes');
   const form = h('form', {
     class: 'card stack',
     onsubmit: async (e) => {
       e.preventDefault();
       err.textContent = '';
       const body = Object.fromEntries(new FormData(form).entries());
+      save.disabled = true;
       try {
         if (isNew) { const r = await api('clients', { method: 'POST', body }); toast('Client added'); location.hash = `#/clients/${r.id}`; }
         else { await api(`clients/${id}`, { method: 'PATCH', body }); toast('Saved'); clientPage(id); }
-      } catch (x) { err.textContent = x.message; }
+      } catch (x) { err.textContent = x.message; } finally { save.disabled = false; }
     },
   },
     err,
+    h('h2', {}, 'Contact'),
     h('div', { class: 'grid grid-2' }, f('name', 'Name', { required: true, maxlength: 80 }), f('business', 'Business', { maxlength: 120 })),
-    h('div', { class: 'grid grid-3' }, f('phone', 'Phone', { maxlength: 20 }), f('email', 'Email', { type: 'email', maxlength: 120 }), f('city', 'City', { maxlength: 60 })),
-    h('div', { class: 'grid grid-3' }, sel('plan', 'Plan', [['managed', 'Fully managed'], ['build', 'One-time build']]), sel('stage', 'Stage', STAGES.map((s) => [s, s])), f('domain', 'Domain', { maxlength: 120, placeholder: 'example.in' })),
+    h('div', { class: 'grid grid-3' }, f('phone', 'Phone', { maxlength: 20, inputmode: 'tel' }), f('email', 'Email', { type: 'email', maxlength: 120 }), f('city', 'City', { maxlength: 60 })),
+    h('h2', {}, 'Project'),
+    h('div', { class: 'grid grid-3' }, sel('plan', 'Plan', [['managed', 'Fully managed'], ['build', 'One-time build']]), sel('stage', 'Stage', STAGES.map((s) => [s, cap(s)])), f('domain', 'Domain', { maxlength: 120, placeholder: 'example.in' })),
+    h('h2', {}, 'Billing'),
     h('div', { class: 'grid grid-3' },
       h('label', {}, 'Setup / build fee (₹)', h('input', { name: 'setup_fee', inputmode: 'decimal', value: c.setup_fee_paise ? c.setup_fee_paise / 100 : '' })),
       h('label', {}, 'Monthly fee (₹)', h('input', { name: 'monthly_fee', inputmode: 'decimal', value: c.monthly_fee_paise ? c.monthly_fee_paise / 100 : '' })),
       f('billing_day', 'Billing day (1–28)', { type: 'number', min: 1, max: 28 })),
     h('label', {}, 'Notes', h('textarea', { name: 'notes', maxlength: 4000 }, c.notes || '')),
-    h('div', {}, h('button', { class: 'btn', type: 'submit' }, isNew ? 'Add client' : 'Save changes')));
+    h('div', { class: 'form-actions' }, save));
 
-  shell(isNew ? 'New client' : c.name, isNew ? null : [h('button', { class: 'btn btn--ghost', onclick: () => invoiceDialog(c.id, () => clientPage(id)) }, 'New invoice')],
+  const due = data.invoices.filter((i) => i.status === 'sent').reduce((a, i) => a + i.amount_paise, 0);
+  shell(isNew ? 'New client' : c.name, isNew ? null : [c.business, PLAN[c.plan], due ? `${rupees(due)} unpaid` : null].filter(Boolean).join(' · '),
+    isNew ? null : [h('button', { class: 'btn btn--ghost', onclick: () => invoiceDialog(c.id, () => clientPage(id)) }, '+ New invoice')],
+    h('a', { class: 'back', href: '#/clients' }, '← All clients'),
     h('div', { class: 'stack' }, form,
-      isNew ? null : h('div', { class: 'stack' }, h('h2', {}, 'Invoices'), invoiceTable(data.invoices, () => clientPage(id), false))));
+      isNew ? null : h('section', { class: 'stack' }, h('h2', {}, 'Invoices'), invoiceTable(data.invoices, () => clientPage(id), false))));
 }
 
 function invoiceTable(rows, reload, showClient = true) {
   if (!rows.length) return h('div', { class: 'card empty' }, 'No invoices.');
   const state = (i) => (i.status === 'sent' && i.due_date < today() ? 'overdue' : i.status);
-  return table(
-    ['Number', ...(showClient ? ['Client'] : []), 'Description', 'Due', 'Status', 'Amount', ''],
+  const headers = ['Number', ...(showClient ? ['Client'] : []), 'Description', 'Due', 'Status', 'Amount', ''];
+  return table(headers,
     rows.map((i) => ({
-      cells: [i.number, ...(showClient ? [h('a', { href: `#/clients/${i.client_id}` }, i.client_name)] : []), i.description, when(i.due_date), badge(state(i)), rupees(i.amount_paise),
-        i.status === 'sent' ? h('button', { class: 'btn btn--ghost', onclick: () => paidDialog(i, reload) }, 'Mark paid') : i.status === 'paid' ? `${when(i.paid_on)} · ${i.method || ''}` : ''],
+      cells: [i.number, ...(showClient ? [h('a', { href: `#/clients/${i.client_id}` }, i.client_name)] : []), i.description, when(i.due_date), badge(state(i)), h('b', {}, rupees(i.amount_paise)),
+        i.status === 'sent' ? h('button', { class: 'btn btn--ghost btn--sm', onclick: (e) => { e.stopPropagation(); paidDialog(i, reload); } }, 'Mark paid') : i.status === 'paid' ? h('small', { class: 'sub' }, `Paid ${when(i.paid_on)} · ${(i.method || '').toUpperCase()}`) : ''],
     })),
-    [showClient ? 5 : 4]
-  );
+    [showClient ? 5 : 4]);
 }
 
 function modal(title, body, onSave) {
   const err = errorBox();
   const d = h('dialog', { 'aria-label': title });
-  const form = h('form', { class: 'stack', onsubmit: async (e) => { e.preventDefault(); try { await onSave(new FormData(form)); d.close(); } catch (x) { err.textContent = x.message; } } },
+  const save = h('button', { class: 'btn', type: 'submit' }, 'Save');
+  const form = h('form', { class: 'stack', onsubmit: async (e) => { e.preventDefault(); save.disabled = true; try { await onSave(new FormData(form)); d.close(); } catch (x) { err.textContent = x.message; } finally { save.disabled = false; } } },
     h('h2', {}, title), err, body,
-    h('div', { class: 'tools' }, h('button', { class: 'btn', type: 'submit' }, 'Save'), h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => d.close() }, 'Cancel')));
+    h('div', { class: 'tools' }, save, h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => d.close() }, 'Cancel')));
   d.append(form);
   d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
   document.body.append(d);
   d.showModal();
 }
@@ -258,7 +407,7 @@ function invoiceDialog(clientId, reload) {
 }
 
 function paidDialog(inv, reload) {
-  modal(`Mark ${inv.number} paid`, h('div', { class: 'grid grid-2' },
+  modal(`Mark ${inv.number} as paid`, h('div', { class: 'grid grid-2' },
     h('label', {}, 'Paid on', h('input', { name: 'paid_on', type: 'date', value: today(), required: true })),
     h('label', {}, 'Method', h('select', { name: 'method' }, ['upi', 'bank', 'cash', 'card', 'other'].map((m) => h('option', { value: m }, m.toUpperCase()))))),
   async (fd) => { await api(`invoices/${inv.id}`, { method: 'PATCH', body: { status: 'paid', ...Object.fromEntries(fd) } }); toast('Marked as paid'); reload(); });
@@ -268,17 +417,24 @@ async function invoicesPage(params) {
   const status = params.get('status') || '';
   const { invoices } = await api('invoices' + (status ? `?status=${encodeURIComponent(status)}` : ''));
   const reload = () => invoicesPage(params);
-  shell('Invoices', [h('button', { class: 'btn', onclick: async () => { const r = await api('invoices/monthly', { method: 'POST' }); toast(r.created ? `${r.created} monthly invoice(s) created` : 'All managed clients are already invoiced this month'); reload(); } }, 'Create this month’s invoices')],
+  const monthly = h('button', { class: 'btn', type: 'button' }, 'Create this month’s invoices');
+  monthly.addEventListener('click', () => busy(monthly, async () => { const r = await api('invoices/monthly', { method: 'POST' }); toast(r.created ? `${r.created} monthly invoice(s) created` : 'All managed clients are already invoiced this month'); reload(); }));
+  const total = invoices.reduce((a, i) => a + i.amount_paise, 0);
+  shell('Invoices', `${invoices.length} shown · ${rupees(total)}`, [monthly],
     h('div', { class: 'stack' },
       filterBar('status', [['sent', 'Unpaid'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['draft', 'Draft'], ['cancelled', 'Cancelled']], status, '#/invoices'),
-      h('p', { class: 'sub' }, 'Monthly invoices are created for managed clients in the Build or Live stage. To bill one-time work, open the client and click “New invoice”.'),
+      h('p', { class: 'sub small' }, 'Monthly invoices are made for managed clients in the Build or Live stage. For one-time work, open the client and click “New invoice”.'),
       invoiceTable(invoices, reload)));
 }
 
+const ACTION = { 'lead.status': 'Changed status', 'lead.note': 'Added a note', 'lead.convert': 'Converted to client', 'lead.delete': 'Deleted enquiry', 'lead.export': 'Exported CSV', 'lead.resend': 'Resent emails', 'client.create': 'Added client', 'client.update': 'Updated client', 'invoice.create': 'Created invoice', 'invoice.monthly': 'Monthly invoices', 'invoice.status': 'Invoice status', 'password.change': 'Changed password', 'password.reset': 'Reset password', 'mail.test': 'Sent test email' };
 async function activityPage() {
   const { activity } = await api('activity');
-  shell('Activity', null, activity.length
-    ? table(['When', 'Who', 'Action', 'Item', 'Detail'], activity.map((a) => ({ cells: [when(a.created_at), a.email, a.action, a.entity ? `${a.entity} #${a.entity_id ?? ''}` : '', a.detail] })))
+  shell('Activity', 'Every change made in the admin panel', null, activity.length
+    ? table(['When', 'What', 'Item', 'Detail', 'Who'], activity.map((a) => ({
+      href: a.entity === 'lead' && a.entity_id ? `#/leads/${a.entity_id}` : a.entity === 'client' && a.entity_id ? `#/clients/${a.entity_id}` : null,
+      cells: [when(a.created_at), ACTION[a.action] || a.action, a.entity ? `${cap(a.entity)} #${a.entity_id ?? ''}` : '', a.detail, a.email],
+    })))
     : h('div', { class: 'card empty' }, 'Nothing yet.'));
 }
 
@@ -286,12 +442,20 @@ function settingsPage() {
   const err = errorBox();
   const cur = h('input', { type: 'password', autocomplete: 'current-password', required: true });
   const next = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 12 });
-  shell('Settings', null,
+  const testBtn = h('button', { class: 'btn btn--ghost', type: 'button' }, 'Send test email');
+  const testOut = h('p', { class: 'sub small' });
+  testBtn.addEventListener('click', () => busy(testBtn, async () => {
+    testOut.textContent = '';
+    try { const r = await api('test-email', { method: 'POST' }); testOut.className = 'ok small'; testOut.textContent = `Sent to ${r.to}. Check the inbox (and spam folder).`; } catch (x) { testOut.className = 'mail-err'; testOut.textContent = x.message; }
+  }));
+  shell('Settings', null, null,
     h('div', { class: 'cols' },
       h('form', { class: 'card stack', onsubmit: async (e) => { e.preventDefault(); err.textContent = ''; try { await api('password', { method: 'POST', body: { current: cur.value, next: next.value } }); cur.value = next.value = ''; toast('Password changed. Other devices were logged out.'); } catch (x) { err.textContent = x.message; } } },
-        h('h2', {}, 'Change password'), err, h('label', {}, 'Current password', cur), h('label', {}, 'New password (12+ characters, letters and a number)', next), h('div', {}, h('button', { class: 'btn', type: 'submit' }, 'Change password'))),
-      h('div', { class: 'card stack' }, h('h2', {}, 'Session'), h('p', {}, `Logged in as ${me.email}. Sessions expire after 12 hours.`),
-        h('div', {}, h('button', { class: 'btn btn--ghost', onclick: async () => { await api('logout', { method: 'POST' }); me = null; location.hash = '#/login'; } }, 'Log out')))));
+        h('h2', {}, 'Change password'), err, h('label', {}, 'Current password', cur), h('label', {}, 'New password', next), h('p', { class: 'sub small' }, '12+ characters, letters and at least one number.'), h('div', {}, h('button', { class: 'btn', type: 'submit' }, 'Change password'))),
+      h('div', { class: 'stack' },
+        h('section', { class: 'card stack' }, h('h2', {}, 'Email'), h('p', { class: 'sub' }, 'Sends a test email to your alert address to check that ZeptoMail is set up correctly.'), h('div', {}, testBtn), testOut),
+        h('section', { class: 'card stack' }, h('h2', {}, 'Session'), h('p', { class: 'sub' }, `Logged in as ${me.email}. Sessions expire after 12 hours. Forgot your password? Use “Forgot password?” on the login page.`),
+          h('div', {}, h('button', { class: 'btn btn--ghost', onclick: logout }, 'Log out'))))));
 }
 
 // ---------- router ----------
@@ -301,6 +465,8 @@ async function route() {
   const parts = (path || '/').split('/').filter(Boolean);
   try {
     if (parts[0] === 'login') return loginPage();
+    if (parts[0] === 'forgot') return forgotPage();
+    if (parts[0] === 'reset') return resetPage(parts[1] || '');
     if (!me) me = await api('me');
     if (!parts.length) return await dashboardPage();
     if (parts[0] === 'leads') return parts[1] ? await leadPage(parts[1]) : await leadsPage(params);
@@ -311,7 +477,7 @@ async function route() {
     location.hash = '#/';
   } catch (x) {
     if (!me) return loginPage();
-    shell('Something went wrong', null, h('div', { class: 'err' }, x.message));
+    shell('Something went wrong', null, null, h('div', { class: 'err' }, x.message));
   }
 }
 window.addEventListener('hashchange', route);

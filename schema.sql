@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS leads (
   country      TEXT    CHECK (country IS NULL OR length(country) <= 2),
   status       TEXT    NOT NULL DEFAULT 'new' CHECK (status IN ('new','contacted','quoted','won','lost')),
   mail_status  TEXT    NOT NULL DEFAULT 'pending' CHECK (mail_status IN ('pending','skipped','alert-sent','both-sent','failed')),
+  mail_error   TEXT    CHECK (mail_error IS NULL OR length(mail_error) <= 500),
   client_id    INTEGER REFERENCES clients(id) ON DELETE SET NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_leads_ip_time     ON leads (ip_hash, created_at);
@@ -98,6 +99,17 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
   user_agent   TEXT    CHECK (user_agent IS NULL OR length(user_agent) <= 300)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON admin_sessions (user_id);
+
+-- One-time password reset links (only the SHA-256 of the token is stored; valid 30 minutes, single use)
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT    PRIMARY KEY CHECK (length(token_hash) = 64),
+  user_id    INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+  created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+  expires_at TEXT    NOT NULL,
+  used_at    TEXT,
+  ip_hash    TEXT    NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets (user_id, created_at);
 
 CREATE TABLE IF NOT EXISTS login_attempts (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,

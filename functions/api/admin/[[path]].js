@@ -2,7 +2,12 @@
 // Safety: same-origin check on writes, HttpOnly SameSite=Strict session cookie, parameterised SQL only,
 // allow-listed fields and values, audit log for every change.
 import { json, clean, ipHash, sameOrigin, readJson, HttpError } from '../../../lib/http.js';
-import { login, currentUser, sessionCookie, clearCookie, changePassword } from '../../../lib/auth.js';
+import { login, currentUser, sessionCookie, clearCookie, changePassword, requestPasswordReset, resetPassword } from '../../../lib/auth.js';
+import { istDateTime } from '../../../lib/time.js';
+import { passwordReset, testEmail, ownerAlert, customerAck, sendZepto } from '../../../lib/emails.js';
+
+const OWNER_EMAIL = 'contact@sunilbishnoi.co.in';
+const mailReady = (env) => !!(env.ZEPTOMAIL_TOKEN && env.MAIL_FROM);
 
 const LEAD_STATUS = ['new', 'contacted', 'quoted', 'won', 'lost'];
 const STAGES = ['onboarding', 'design', 'build', 'live', 'paused', 'cancelled'];
@@ -22,6 +27,28 @@ export async function onRequest(ctx) {
     const id = Number(parts.find((p) => /^\d+$/.test(p)) || 0);
 
     if (route === 'POST /login') return await doLogin(request, env);
+    if (route === 'POST /forgot') {
+      const b = await readJson(request, 1024);
+      const email = clean(b.email, 120).toLowerCase();
+      if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Enter the admin email address.');
+      if (!mailReady(env)) throw new HttpError(503, 'Email is not set up yet, so a reset link can’t be sent. Use: npm run admin:create');
+      const origin = new URL(request.url).origin;
+      await requestPasswordReset(env, {
+        ipH: await ipHash(request, env), email, origin, country: request.cf?.country || '',
+        // Sent in the background so the response time is the same whether or not the account exists.
+        send: async ({ to, link, country, minutes }) => {
+          const m = passwordReset({ link, country, minutes });
+          ctx.waitUntil(sendZepto(env, { to, subject: m.subject, html: m.html, text: m.text }).catch((e) => console.error('reset mail failed', e.message)));
+        },
+      });
+      return json({ ok: true });
+    }
+    if (route === 'POST /reset') {
+      const b = await readJson(request, 1024);
+      const userId = await resetPassword(env, String(b.token || ''), String(b.password || ''));
+      await env.DB.prepare('INSERT INTO audit_log (user_id, action, entity, entity_id) VALUES (?1, ?2, ?3, ?4)').bind(userId, 'password.reset', 'user', userId).run();
+      return json({ ok: true });
+    }
 
     const session = await currentUser(request, env);
     if (!session) throw new HttpError(401, 'Please log in.');
@@ -42,7 +69,33 @@ export async function onRequest(ctx) {
         await audit('password.change', 'user', u.id);
         return json({ ok: true });
       }
-      case 'GET /dashboard': return json({ ok: true, ...(await dashboard(env)) });
+      case 'GET /dashboard': return json({ ok: true, ...(await dashboard(env)), mail: mailReady(env) });
+      case 'POST /test-email': {
+        if (!mailReady(env)) throw new HttpError(400, 'ZEPTOMAIL_TOKEN or MAIL_FROM is missing in Cloudflare → Settings → Variables. Redeploy after adding them.');
+        const to = env.LEAD_NOTIFY_TO || OWNER_EMAIL;
+        const m = testEmail(to);
+        try {
+          await sendZepto(env, { to, subject: m.subject, html: m.html, text: m.text });
+        } catch (e) { throw new HttpError(502, `ZeptoMail refused the email: ${e.message.slice(0, 250)}`); }
+        await audit('mail.test', null, null, to);
+        return json({ ok: true, to });
+      }
+      case 'POST /leads/:id/resend': {
+        if (!mailReady(env)) throw new HttpError(400, 'Email is not set up yet (ZEPTOMAIL_TOKEN / MAIL_FROM).');
+        const l = await env.DB.prepare('SELECT * FROM leads WHERE id = ?1').bind(id).first();
+        if (!l) throw new HttpError(404, 'Not found.');
+        const lead = { ...l, receivedAt: istDateTime(l.created_at) + ' IST' };
+        const host = new URL(request.url).host;
+        const to = env.LEAD_NOTIFY_TO || OWNER_EMAIL;
+        const errs = [];
+        if (l.email) { try { const c = customerAck(lead, host); await sendZepto(env, { to: l.email, toName: l.name, subject: c.subject, html: c.html, text: c.text, replyTo: { address: to, name: 'Sunil Bishnoi' } }); } catch (e) { errs.push('customer: ' + e.message); } }
+        try { const a = ownerAlert(lead); await sendZepto(env, { to, subject: a.subject, html: a.html, text: a.text }); } catch (e) { errs.push('alert: ' + e.message); }
+        const status = errs.length ? 'failed' : l.email ? 'both-sent' : 'alert-sent';
+        await env.DB.prepare('UPDATE leads SET mail_status = ?1, mail_error = ?2 WHERE id = ?3').bind(status, errs.join(' | ').slice(0, 500) || null, id).run();
+        await audit('lead.resend', 'lead', id, status);
+        if (errs.length) throw new HttpError(502, errs.join(' | ').slice(0, 300));
+        return json({ ok: true, status });
+      }
 
       // ---- leads ----
       case 'GET /leads': {
@@ -57,10 +110,11 @@ export async function onRequest(ctx) {
           `SELECT id, ref, created_at, name, phone, business, city, need, plan, status, mail_status FROM leads
            ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT 200`
         ).bind(...args).all();
-        return json({ ok: true, leads: results });
+        const { results: counts } = await env.DB.prepare('SELECT status, COUNT(*) AS n FROM leads GROUP BY status').all();
+        return json({ ok: true, leads: results, counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) });
       }
       case 'GET /leads/:id': {
-        const lead = await env.DB.prepare('SELECT id, ref, created_at, updated_at, name, phone, email, business, city, need, plan, message, page, country, status, mail_status, client_id FROM leads WHERE id = ?1').bind(id).first();
+        const lead = await env.DB.prepare('SELECT id, ref, created_at, updated_at, name, phone, email, business, city, need, plan, message, page, country, status, mail_status, mail_error, client_id FROM leads WHERE id = ?1').bind(id).first();
         if (!lead) throw new HttpError(404, 'Not found.');
         const { results: notes } = await env.DB.prepare('SELECT n.id, n.created_at, n.body, a.email AS author FROM lead_notes n LEFT JOIN admin_users a ON a.id = n.user_id WHERE lead_id = ?1 ORDER BY n.id DESC').bind(id).all();
         return json({ ok: true, lead, notes });
@@ -100,7 +154,7 @@ export async function onRequest(ctx) {
       case 'GET /leads.csv': {
         const { results } = await env.DB.prepare('SELECT ref, created_at, name, phone, email, business, city, need, plan, status, message FROM leads ORDER BY id DESC').all();
         await audit('lead.export', 'lead', null, `${results.length} rows`);
-        return new Response(toCsv(results), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="leads.csv"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+        return new Response(toCsv(results.map((r) => ({ ...r, created_at: istDateTime(r.created_at) }))), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="leads.csv"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
       }
 
       // ---- clients ----
@@ -230,7 +284,13 @@ async function dashboard(env) {
     q(`SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise),0) AS paise FROM invoices WHERE status='sent' AND due_date < date('now')`),
   ]);
   const { results: recent } = await env.DB.prepare('SELECT id, ref, created_at, name, need, status FROM leads ORDER BY id DESC LIMIT 6').all();
-  return { leads, clients, money, overdue, recent };
+  const { results: months } = await env.DB.prepare(
+    "SELECT strftime('%Y-%m', created_at) AS m, COUNT(*) AS n, SUM(status='won') AS won FROM leads WHERE created_at >= date('now','start of month','-5 months') GROUP BY m ORDER BY m"
+  ).all();
+  const { results: due } = await env.DB.prepare(
+    "SELECT i.id, i.number, i.due_date, i.amount_paise, c.id AS client_id, c.name AS client_name FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.status = 'sent' ORDER BY i.due_date LIMIT 5"
+  ).all();
+  return { leads, clients, money, overdue, recent, months, due };
 }
 
 function clientFields(b, creating) {

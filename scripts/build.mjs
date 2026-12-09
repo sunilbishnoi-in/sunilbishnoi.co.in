@@ -75,7 +75,7 @@ function page({ path, title, description, body, schema = [], noindex = false }) 
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 ${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${SITE.url}${path}">`}
-<meta name="theme-color" content="#faf9f5">
+<meta name="theme-color" content="#f6f4ee">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${esc(SITE.brand)}">
 <meta property="og:title" content="${esc(title)}">
@@ -122,43 +122,50 @@ ${body}
 // ---------- blocks ----------
 function contactBlock() {
   const w = wa('Hi Sunil, I need a website for my business.');
+  const chip = (name, v, label, checked) => `<label class="chip"><input type="radio" name="${name}" value="${v}"${checked ? ' checked' : ''}><span>${esc(label)}</span></label>`;
   return `
 <section class="sec sec--alt" id="contact" aria-labelledby="contact-h">
   <div class="wrap contact">
-    <div>
-      <p class="label">Get a quote</p>
-      <h2 id="contact-h">Tell me a little about your business</h2>
-      <p class="muted">I’ll reply within a day with a plan and a fixed price. If a website won’t help you, I’ll tell you that too.</p>
+    <div class="contact-intro">
+      <p class="label">Free quote</p>
+      <h2 id="contact-h">Tell me about your business</h2>
+      <p class="muted">Takes about a minute. I’ll reply within a day with a plan and a fixed price — and if a website won’t help you, I’ll tell you that too.</p>
       <ul class="facts">
         <li><span>Reply</span><span>Within 24 hours, Monday to Saturday</span></li>
         <li><span>Email</span><a href="mailto:${SITE.email}">${SITE.email}</a></li>
         ${w ? `<li><span>WhatsApp</span><a href="${w}" target="_blank" rel="noopener">Message me</a></li>` : ''}
+        <li><span>Cost</span><span>The quote is free. No obligation.</span></li>
         <li><span>Privacy</span><span>Your number is only used to reply to you.</span></li>
       </ul>
     </div>
     <form class="form" id="lead-form" action="/api/lead" method="post" novalidate>
+      <div class="form-top"><div><b>Get your free quote</b><small>About 1 minute · No obligation</small></div><span class="form-badge">Reply in 24h</span></div>
+      <div class="form-step"><span>1</span>About you</div>
       <div class="pair">
-        <div class="field"><label for="f-name">Your name</label><input id="f-name" name="name" autocomplete="name" required minlength="2" maxlength="80" aria-describedby="e-name"><span class="err" id="e-name"></span></div>
-        <div class="field"><label for="f-phone">Phone or WhatsApp</label><input id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="20" placeholder="98765 43210" aria-describedby="e-phone"><span class="err" id="e-phone"></span></div>
+        <div class="field"><label for="f-name">Your name</label><input id="f-name" name="name" autocomplete="name" required minlength="2" maxlength="80" placeholder="Ramesh Kumar" aria-describedby="e-name"><span class="err" id="e-name"></span></div>
+        <div class="field"><label for="f-phone">Phone / WhatsApp</label><input id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="20" placeholder="98765 43210" aria-describedby="e-phone"><span class="err" id="e-phone"></span></div>
       </div>
-      <div class="pair">
-        <div class="field"><label for="f-business">Business name <small>(optional)</small></label><input id="f-business" name="business" autocomplete="organization" maxlength="120"></div>
-        <div class="field"><label for="f-city">City <small>(optional)</small></label><input id="f-city" name="city" autocomplete="address-level2" maxlength="60"></div>
+      <div class="field"><label for="f-email">Email <small>— optional, you’ll get a confirmation</small></label><input id="f-email" name="email" type="email" inputmode="email" autocomplete="email" maxlength="120" placeholder="you@example.com" aria-describedby="e-email"><span class="err" id="e-email"></span></div>
+      <div class="pair pair--tight">
+        <div class="field"><label for="f-business">Business <small>— optional</small></label><input id="f-business" name="business" autocomplete="organization" maxlength="120"></div>
+        <div class="field"><label for="f-city">City <small>— optional</small></label><input id="f-city" name="city" autocomplete="address-level2" maxlength="60"></div>
       </div>
-      <div class="pair">
-        <div class="field"><label for="f-need">What do you need?</label>
-          <select id="f-need" name="need" required aria-describedby="e-need"><option value="">Choose one</option>${NEEDS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
-          <span class="err" id="e-need"></span></div>
-        <div class="field"><label for="f-plan">Which option?</label>
-          <select id="f-plan" name="plan"><option value="not-sure">Not sure yet</option><option value="build">One-time build</option><option value="managed">Fully managed</option></select></div>
-      </div>
-      <div class="field"><label for="f-email">Email <small>(optional, for a copy)</small></label><input id="f-email" name="email" type="email" autocomplete="email" maxlength="120" aria-describedby="e-email"><span class="err" id="e-email"></span></div>
-      <div class="field"><label for="f-msg">What does your business do? <small>(optional)</small></label><textarea id="f-msg" name="message" maxlength="2000" placeholder="A line or two is enough"></textarea></div>
+      <div class="form-step"><span>2</span>What you need</div>
+      <fieldset class="field" data-group="need" aria-describedby="e-need"><legend>What do you need?</legend>
+        <div class="chips">${NEEDS.map(([v, l]) => chip('need', v, l)).join('')}</div>
+        <span class="err" id="e-need"></span></fieldset>
+      <fieldset class="field" data-group="plan"><legend>Which option sounds right?</legend>
+        <div class="plans">
+          <label class="plan"><input type="radio" name="plan" value="build"><span><b>One-time build</b><small>You own and run it</small><em>from ₹4,999</em></span></label>
+          <label class="plan"><input type="radio" name="plan" value="managed"><span><b>Fully managed</b><small>I run and update it for you</small><em>from ₹999/mo</em></span></label>
+          <label class="plan"><input type="radio" name="plan" value="not-sure" checked><span><b>Not sure yet</b><small>I’ll suggest what fits your business</small><em>free advice</em></span></label>
+        </div></fieldset>
+      <div class="field"><label for="f-msg">Anything else? <small>— optional</small></label><textarea id="f-msg" name="message" maxlength="2000" placeholder="What does your business do? Do you have a website already?"></textarea></div>
       <div class="hp" aria-hidden="true"><label for="f-web">Leave empty</label><input id="f-web" name="website" tabindex="-1" autocomplete="off"></div>
       ${SITE.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${SITE.turnstileSiteKey}"></div>` : ''}
       <div class="form-error" role="alert"></div>
-      <button class="btn btn--block" type="submit">Send request</button>
-      <p class="legal">By sending this you agree to the <a href="/privacy/">privacy policy</a>.</p>
+      <button class="btn btn--lg btn--block" type="submit">Send my request <span class="arr" aria-hidden="true">→</span></button>
+      <p class="legal">Free and without obligation. By sending this you agree to the <a href="/privacy/">privacy policy</a>.</p>
     </form>
   </div>
 </section>
@@ -167,10 +174,12 @@ function contactBlock() {
     <div class="tick" aria-hidden="true"></div>
     <h2 id="done-h">Thank you<span data-name></span></h2>
     <p>I’ve got your request and will contact you on <b data-phone></b> within 24 hours.</p>
+    <p class="done-mail" data-mail hidden>A confirmation is on its way to <b data-email></b>.</p>
     <div class="ref">Reference <b data-ref></b></div>
-    <form method="dialog"><button class="btn btn--block" type="submit">Close</button></form>
+    <form method="dialog"><button class="btn btn--block" type="submit">Done</button></form>
   </div>
-</dialog>`;
+</dialog>
+<div class="dock" id="dock" aria-hidden="true"><a class="btn btn--block" href="#contact" tabindex="-1">Get a free quote <span class="arr">→</span></a></div>`;
 }
 
 const FAQ = [
@@ -179,6 +188,10 @@ const FAQ = [
   ['Are there any other costs?', 'Only the domain name, usually ₹500–1,200 a year, registered in your name. Hosting is on Cloudflare, which is free for most sites. No hidden charges.'],
   ['Will my business show up on Google?', 'Every site is set up to be found: proper page titles, a sitemap, structured data, Google Search Console, and help with your Google Business Profile. Nobody can honestly promise the #1 spot, but nothing technical will hold you back.'],
   ['I don’t know anything about websites. Is that a problem?', 'Not at all. You tell me about your business in plain words; I handle everything technical. On the managed plan you never have to log in to anything.'],
+  ['Can you redo my existing website?', 'Yes. I can rebuild an old, slow or broken site and move it to fast free hosting, keeping your domain and Google ranking. Send me the link and I’ll tell you what needs fixing.'],
+  ['Can I update the website myself?', 'On the one-time build you get everything you need to edit it yourself, and I show you how. On the managed plan you don’t have to — just send changes on WhatsApp.'],
+  ['Can customers book, order or pay online?', 'Yes — booking forms, WhatsApp ordering, product catalogues and UPI/card payments through Razorpay are all possible. Tell me what you need and I’ll quote for it.'],
+  ['What do I need to give you?', 'Your business name, what you offer, your prices if you want them shown, a few photos and your contact details. If you don’t have good photos or text, I help you write and arrange them.'],
   ['How do payments work?', '50% to start and 50% once you approve the design, before it goes live. UPI or bank transfer, with a proper invoice. The managed plan is billed monthly, or yearly with two months free.'],
 ];
 
@@ -188,12 +201,12 @@ const home = `
     <div>
       <p class="label">Websites for any business</p>
       <h1>Your business deserves a website that <em>brings in customers.</em></h1>
-      <p class="lede">I build fast, simple websites for shops, clinics, cafés, service providers and companies across India — and if you like, I look after them every month so you never have to.</p>
+      <p class="lede">A fast, professional website that shows up on Google and turns visitors into calls and WhatsApp messages. I build it for you — and if you like, I look after it every month so you never have to think about it.</p>
       <div class="actions">
-        <a class="btn" href="#contact">Get a free quote</a>
-        <a class="btn btn--ghost" href="#prices">See prices</a>
+        <a class="btn btn--lg" href="#contact">Get a free quote <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn--lg btn--ghost" href="#prices">See prices</a>
       </div>
-      <ul class="reassure"><li>From ₹4,999</li><li>See the design before you pay in full</li><li>No technical knowledge needed</li></ul>
+      <ul class="reassure"><li>Fixed price from ₹4,999</li><li>See the design before paying in full</li><li>Live in about a week</li></ul>
     </div>
     <aside class="slip" aria-label="Example estimate for a starter website">
       <div class="slip-head"><b>Starter website</b><span>Example estimate</span></div>
@@ -222,7 +235,19 @@ const home = `
   </div>
 </section>
 
-<section class="sec" id="options" aria-labelledby="options-h">
+<section class="sec" aria-labelledby="does-h">
+  <div class="wrap">
+    <div class="head"><p class="label">What it does for you</p><h2 id="does-h">A website works for your business even when you don’t</h2><p>Most customers check online before they call, visit or buy. Here’s what a good website changes.</p></div>
+    <div class="outcomes">
+      <article><span class="num">01</span><h3>People find you on Google</h3><p>When someone nearby searches for what you offer, your business shows up with your own page — not just a listing.</p></article>
+      <article><span class="num">02</span><h3>You look established</h3><p>A clean, fast site with your work, prices and reviews makes people trust you before they’ve met you.</p></article>
+      <article><span class="num">03</span><h3>Enquiries come in 24/7</h3><p>Call, WhatsApp and enquiry buttons on every page. Every message lands in your inbox, even at midnight.</p></article>
+      <article><span class="num">04</span><h3>Fewer repeat questions</h3><p>Timings, location, prices and services are all written down, so you spend less time answering the same calls.</p></article>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec--alt" id="options" aria-labelledby="options-h">
   <div class="wrap">
     <div class="head"><p class="label">Two options</p><h2 id="options-h">Buy it once, or let me run it for you</h2></div>
     <div class="offers">
@@ -259,7 +284,7 @@ const home = `
   </div>
 </section>
 
-<section class="sec sec--alt" aria-labelledby="feat-h">
+<section class="sec" aria-labelledby="feat-h">
   <div class="wrap">
     <div class="head"><p class="label">In every website</p><h2 id="feat-h">The things that actually matter</h2></div>
     <div class="feat">
@@ -273,7 +298,7 @@ const home = `
   </div>
 </section>
 
-<section class="sec" id="prices" aria-labelledby="prices-h">
+<section class="sec sec--alt" id="prices" aria-labelledby="prices-h">
   <div class="wrap">
     <div class="head"><p class="label">Prices</p><h2 id="prices-h">Fixed prices, written down</h2><p>You get a fixed quote before any work starts. If the scope doesn’t change, the price doesn’t either.</p></div>
     <table class="rates">
@@ -288,7 +313,7 @@ const home = `
   </div>
 </section>
 
-<section class="sec sec--alt" id="process" aria-labelledby="process-h">
+<section class="sec" id="process" aria-labelledby="process-h">
   <div class="wrap">
     <div class="head"><p class="label">How it works</p><h2 id="process-h">From first message to live website in about a week</h2></div>
     <ol class="steps">
@@ -300,15 +325,24 @@ const home = `
   </div>
 </section>
 
-<section class="sec" aria-labelledby="about-h">
-  <div class="wrap about">
-    <p class="label" id="about-h">Who you’ll work with</p>
-    <blockquote>I’m Sunil, a full-stack developer. You deal with me directly — the person who builds your website is the same person who answers your messages.</blockquote>
-    <p class="muted">No agency layers, no account managers. I take on a limited number of projects each month so each one gets proper attention.</p>
+<section class="sec sec--alt" aria-labelledby="about-h">
+  <div class="wrap about-grid">
+    <div class="about">
+      <p class="label" id="about-h">Who you’ll work with</p>
+      <blockquote>I’m Sunil, a full-stack developer from Rajasthan. You deal with me directly — the person who builds your website is the same person who answers your messages.</blockquote>
+      <p class="muted">No agency layers, no account managers, no outsourcing. I take on a limited number of projects each month so each one gets proper attention.</p>
+    </div>
+    <ul class="promises" aria-label="My promises">
+      <li><b>Fixed price, in writing.</b> The quote you approve is what you pay.</li>
+      <li><b>You own everything.</b> Domain, website and enquiries are in your name.</li>
+      <li><b>No lock-in.</b> Managed plan is month to month — cancel any time.</li>
+      <li><b>Honest advice.</b> No fake reviews, no “#1 on Google” promises.</li>
+      <li><b>15 days of free fixes</b> after every launch.</li>
+    </ul>
   </div>
 </section>
 
-<section class="sec sec--alt" id="faq" aria-labelledby="faq-h">
+<section class="sec" id="faq" aria-labelledby="faq-h">
   <div class="wrap">
     <div class="head"><p class="label">Questions</p><h2 id="faq-h">Things people usually ask</h2></div>
     <div class="faq">${FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>
@@ -317,8 +351,8 @@ const home = `
 
 <section class="band">
   <div class="wrap">
-    <h2>Most websites are live in <em>about a week.</em></h2>
-    <a class="btn" href="#contact">Get a free quote</a>
+    <div><h2>Most websites are live in <em>about a week.</em></h2><p>Tell me about your business today — the quote is free.</p></div>
+    <a class="btn btn--lg btn--light" href="#contact">Get a free quote <span class="arr" aria-hidden="true">→</span></a>
   </div>
 </section>
 ${contactBlock()}`;

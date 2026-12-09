@@ -42,17 +42,20 @@ if (form) {
     email: (v) => (v && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v) ? 'That email doesn’t look right.' : ''),
   };
 
+  // Radio groups (need) live in a <fieldset data-group>; text fields are single inputs.
+  const target = (name) => form.querySelector(`[data-group="${name}"]`) || form.elements[name];
   const setError = (name, msg) => {
-    const el = form.elements[name];
+    const el = target(name);
     const slot = document.getElementById('e-' + name);
-    if (el) el.setAttribute('aria-invalid', msg ? 'true' : 'false');
+    if (el && el.setAttribute) el.setAttribute('aria-invalid', msg ? 'true' : 'false');
     if (slot) slot.textContent = msg;
   };
 
   Object.keys(rules).forEach((name) => {
     const el = form.elements[name];
-    if (el) el.addEventListener('blur', () => { if (el.value) setError(name, rules[name](el.value)); });
+    if (el instanceof HTMLInputElement) el.addEventListener('blur', () => { if (el.value) setError(name, rules[name](el.value)); });
   });
+  form.querySelectorAll('input[name="need"]').forEach((r) => r.addEventListener('change', () => setError('need', '')));
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -61,13 +64,13 @@ if (form) {
     for (const [name, check] of Object.entries(rules)) {
       const msg = check(form.elements[name].value);
       setError(name, msg);
-      if (msg && !first) first = form.elements[name];
+      if (msg && !first) first = name === 'need' ? form.querySelector('input[name="need"]') : form.elements[name];
     }
     if (first) { first.focus(); return; }
 
     const data = Object.fromEntries(new FormData(form).entries());
-    const label = button.textContent;
     button.disabled = true;
+    button.dataset.label = button.innerHTML;
     button.textContent = 'Sending…';
     try {
       const res = await fetch('/api/lead', {
@@ -84,6 +87,9 @@ if (form) {
       dialog.querySelector('[data-name]').textContent = first ? `, ${first}` : '';
       dialog.querySelector('[data-phone]').textContent = data.phone.trim();
       dialog.querySelector('[data-ref]').textContent = out.ref || '';
+      const mail = dialog.querySelector('[data-mail]');
+      mail.hidden = !data.email;
+      dialog.querySelector('[data-email]').textContent = (data.email || '').trim();
       form.reset();
       if (window.turnstile) window.turnstile.reset();
       dialog.showModal();
@@ -91,9 +97,26 @@ if (form) {
       banner.textContent = 'Couldn’t connect. Please check your internet and try again.';
     } finally {
       button.disabled = false;
-      button.textContent = label;
+      button.innerHTML = button.dataset.label; // our own static markup, restored as-is
     }
   });
 
   dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+}
+
+// Phones: show a sticky "Get a free quote" bar once the hero is scrolled past, hide it near the form.
+const dock = document.getElementById('dock');
+const hero = document.querySelector('.hero');
+const contact = document.getElementById('contact');
+if (dock && hero && contact && 'IntersectionObserver' in window) {
+  let pastHero = false;
+  let nearForm = false;
+  const update = () => {
+    const show = pastHero && !nearForm;
+    dock.classList.toggle('show', show);
+    dock.setAttribute('aria-hidden', String(!show));
+    dock.querySelector('a').tabIndex = show ? 0 : -1;
+  };
+  new IntersectionObserver(([e]) => { pastHero = !e.isIntersecting; update(); }).observe(hero);
+  new IntersectionObserver(([e]) => { nearForm = e.isIntersecting; update(); }, { rootMargin: '0px 0px -10% 0px' }).observe(contact);
 }
