@@ -1,0 +1,275 @@
+// /api/admin/* — admin panel API. Every route except /login needs a valid session.
+// Safety: same-origin check on writes, HttpOnly SameSite=Strict session cookie, parameterised SQL only,
+// allow-listed fields and values, audit log for every change.
+import { json, clean, ipHash, sameOrigin, readJson, HttpError } from '../../../lib/http.js';
+import { login, currentUser, sessionCookie, clearCookie, changePassword } from '../../../lib/auth.js';
+
+const LEAD_STATUS = ['new', 'contacted', 'quoted', 'won', 'lost'];
+const STAGES = ['onboarding', 'design', 'build', 'live', 'paused', 'cancelled'];
+const INV_STATUS = ['draft', 'sent', 'paid', 'cancelled'];
+const METHODS = ['upi', 'bank', 'cash', 'card', 'other'];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const EMAIL_RE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[a-z]{2,}$/i;
+
+export async function onRequest(ctx) {
+  const { request, env } = ctx;
+  try {
+    if (!env.DB || !env.IP_SALT) throw new HttpError(503, 'Server not configured (DB / IP_SALT).');
+    const method = request.method;
+    if (method !== 'GET' && !sameOrigin(request)) throw new HttpError(403, 'Forbidden.');
+    const parts = (ctx.params.path || []).map(String);
+    const route = `${method} /${parts.map((p) => (/^\d+$/.test(p) ? ':id' : p)).join('/')}`;
+    const id = Number(parts.find((p) => /^\d+$/.test(p)) || 0);
+
+    if (route === 'POST /login') return await doLogin(request, env);
+
+    const session = await currentUser(request, env);
+    if (!session) throw new HttpError(401, 'Please log in.');
+    const u = session.user;
+    const audit = (action, entity, entityId, detail) =>
+      env.DB.prepare('INSERT INTO audit_log (user_id, action, entity, entity_id, detail) VALUES (?1, ?2, ?3, ?4, ?5)')
+        .bind(u.id, action, entity, entityId ?? null, detail ? String(detail).slice(0, 500) : null).run();
+
+    switch (route) {
+      case 'GET /me': return json({ ok: true, email: u.email });
+      case 'POST /logout':
+        await env.DB.prepare('DELETE FROM admin_sessions WHERE token_hash = ?1').bind(session.tokenHash).run();
+        return json({ ok: true }, 200, { 'Set-Cookie': clearCookie() });
+      case 'POST /password': {
+        const b = await readJson(request);
+        await changePassword(env, u.id, String(b.current || ''), String(b.next || ''));
+        await env.DB.prepare('DELETE FROM admin_sessions WHERE user_id = ?1 AND token_hash != ?2').bind(u.id, session.tokenHash).run();
+        await audit('password.change', 'user', u.id);
+        return json({ ok: true });
+      }
+      case 'GET /dashboard': return json({ ok: true, ...(await dashboard(env)) });
+
+      // ---- leads ----
+      case 'GET /leads': {
+        const url = new URL(request.url);
+        const status = url.searchParams.get('status');
+        const q = clean(url.searchParams.get('q'), 60);
+        const where = [];
+        const args = [];
+        if (LEAD_STATUS.includes(status)) { args.push(status); where.push(`status = ?${args.length}`); }
+        if (q) { args.push(`%${q.replace(/[%_]/g, '')}%`); where.push(`(name LIKE ?${args.length} OR phone LIKE ?${args.length} OR business LIKE ?${args.length} OR city LIKE ?${args.length} OR ref LIKE ?${args.length})`); }
+        const { results } = await env.DB.prepare(
+          `SELECT id, ref, created_at, name, phone, business, city, need, plan, status, mail_status FROM leads
+           ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT 200`
+        ).bind(...args).all();
+        return json({ ok: true, leads: results });
+      }
+      case 'GET /leads/:id': {
+        const lead = await env.DB.prepare('SELECT id, ref, created_at, updated_at, name, phone, email, business, city, need, plan, message, page, country, status, mail_status, client_id FROM leads WHERE id = ?1').bind(id).first();
+        if (!lead) throw new HttpError(404, 'Not found.');
+        const { results: notes } = await env.DB.prepare('SELECT n.id, n.created_at, n.body, a.email AS author FROM lead_notes n LEFT JOIN admin_users a ON a.id = n.user_id WHERE lead_id = ?1 ORDER BY n.id DESC').bind(id).all();
+        return json({ ok: true, lead, notes });
+      }
+      case 'PATCH /leads/:id': {
+        const b = await readJson(request);
+        if (!LEAD_STATUS.includes(b.status)) throw new HttpError(400, 'Invalid status.');
+        const r = await env.DB.prepare("UPDATE leads SET status = ?1, updated_at = datetime('now') WHERE id = ?2").bind(b.status, id).run();
+        if (!r.meta.changes) throw new HttpError(404, 'Not found.');
+        await audit('lead.status', 'lead', id, b.status);
+        return json({ ok: true });
+      }
+      case 'POST /leads/:id/notes': {
+        const b = await readJson(request);
+        const body = clean(b.body, 2000);
+        if (!body) throw new HttpError(400, 'Note is empty.');
+        await env.DB.prepare('INSERT INTO lead_notes (lead_id, user_id, body) VALUES (?1, ?2, ?3)').bind(id, u.id, body).run();
+        await audit('lead.note', 'lead', id);
+        return json({ ok: true });
+      }
+      case 'POST /leads/:id/convert': {
+        const lead = await env.DB.prepare('SELECT name, business, phone, email, city, plan, client_id FROM leads WHERE id = ?1').bind(id).first();
+        if (!lead) throw new HttpError(404, 'Not found.');
+        if (lead.client_id) return json({ ok: true, clientId: lead.client_id });
+        const plan = lead.plan === 'build' ? 'build' : 'managed';
+        const c = await env.DB.prepare('INSERT INTO clients (name, business, phone, email, city, plan) VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id')
+          .bind(lead.name, lead.business, lead.phone, lead.email, lead.city, plan).first();
+        await env.DB.prepare("UPDATE leads SET status = 'won', client_id = ?1, updated_at = datetime('now') WHERE id = ?2").bind(c.id, id).run();
+        await audit('lead.convert', 'lead', id, `client ${c.id}`);
+        return json({ ok: true, clientId: c.id });
+      }
+      case 'DELETE /leads/:id': {
+        await env.DB.prepare('DELETE FROM leads WHERE id = ?1').bind(id).run();
+        await audit('lead.delete', 'lead', id);
+        return json({ ok: true });
+      }
+      case 'GET /leads.csv': {
+        const { results } = await env.DB.prepare('SELECT ref, created_at, name, phone, email, business, city, need, plan, status, message FROM leads ORDER BY id DESC').all();
+        await audit('lead.export', 'lead', null, `${results.length} rows`);
+        return new Response(toCsv(results), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="leads.csv"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+      }
+
+      // ---- clients ----
+      case 'GET /clients': {
+        const { results } = await env.DB.prepare(
+          `SELECT c.id, c.name, c.business, c.phone, c.city, c.plan, c.stage, c.domain, c.monthly_fee_paise,
+             (SELECT COALESCE(SUM(amount_paise),0) FROM invoices i WHERE i.client_id = c.id AND i.status = 'sent') AS due_paise
+           FROM clients c ORDER BY CASE c.stage WHEN 'cancelled' THEN 1 ELSE 0 END, c.id DESC LIMIT 500`
+        ).all();
+        return json({ ok: true, clients: results });
+      }
+      case 'POST /clients': {
+        const c = clientFields(await readJson(request), true);
+        const r = await env.DB.prepare(
+          `INSERT INTO clients (name, business, phone, email, city, plan, stage, domain, setup_fee_paise, monthly_fee_paise, billing_day, notes)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) RETURNING id`
+        ).bind(c.name, c.business, c.phone, c.email, c.city, c.plan, c.stage, c.domain, c.setup_fee_paise, c.monthly_fee_paise, c.billing_day, c.notes).first();
+        await audit('client.create', 'client', r.id, c.name);
+        return json({ ok: true, id: r.id });
+      }
+      case 'GET /clients/:id': {
+        const client = await env.DB.prepare('SELECT * FROM clients WHERE id = ?1').bind(id).first();
+        if (!client) throw new HttpError(404, 'Not found.');
+        const { results: invoices } = await env.DB.prepare('SELECT id, number, issue_date, due_date, description, amount_paise, status, paid_on, method FROM invoices WHERE client_id = ?1 ORDER BY id DESC').bind(id).all();
+        return json({ ok: true, client, invoices });
+      }
+      case 'PATCH /clients/:id': {
+        const c = clientFields(await readJson(request), false);
+        const r = await env.DB.prepare(
+          `UPDATE clients SET name=?1, business=?2, phone=?3, email=?4, city=?5, plan=?6, stage=?7, domain=?8,
+             setup_fee_paise=?9, monthly_fee_paise=?10, billing_day=?11, notes=?12, updated_at=datetime('now') WHERE id=?13`
+        ).bind(c.name, c.business, c.phone, c.email, c.city, c.plan, c.stage, c.domain, c.setup_fee_paise, c.monthly_fee_paise, c.billing_day, c.notes, id).run();
+        if (!r.meta.changes) throw new HttpError(404, 'Not found.');
+        await audit('client.update', 'client', id, c.stage);
+        return json({ ok: true });
+      }
+
+      // ---- invoices ----
+      case 'GET /invoices': {
+        const status = new URL(request.url).searchParams.get('status');
+        const overdue = status === 'overdue';
+        const { results } = await env.DB.prepare(
+          `SELECT i.id, i.number, i.issue_date, i.due_date, i.description, i.amount_paise, i.status, i.paid_on, i.method,
+             c.id AS client_id, c.name AS client_name, c.business AS client_business
+           FROM invoices i JOIN clients c ON c.id = i.client_id
+           ${overdue ? "WHERE i.status = 'sent' AND i.due_date < date('now')" : INV_STATUS.includes(status) ? 'WHERE i.status = ?1' : ''}
+           ORDER BY i.id DESC LIMIT 500`
+        ).bind(...(INV_STATUS.includes(status) && !overdue ? [status] : [])).all();
+        return json({ ok: true, invoices: results });
+      }
+      case 'POST /invoices': {
+        const b = await readJson(request);
+        const clientId = Number(b.client_id);
+        const description = clean(b.description, 300);
+        const amount = rupeesToPaise(b.amount);
+        const due = DATE_RE.test(b.due_date) ? b.due_date : null;
+        if (!clientId || description.length < 2 || amount < 100 || !due) throw new HttpError(400, 'Client, description, amount and due date are required.');
+        const r = await env.DB.prepare("INSERT INTO invoices (client_id, issue_date, due_date, description, amount_paise) VALUES (?1, date('now'), ?2, ?3, ?4) RETURNING id, issue_date")
+          .bind(clientId, due, description, amount).first();
+        await setInvoiceNumber(env, r.id, r.issue_date);
+        await audit('invoice.create', 'invoice', r.id, `₹${amount / 100}`);
+        return json({ ok: true, id: r.id });
+      }
+      case 'POST /invoices/monthly': {
+        // One invoice per active managed client for the current month. UNIQUE(client_id, period) prevents duplicates.
+        const { results: due } = await env.DB.prepare(
+          `SELECT id, monthly_fee_paise, billing_day FROM clients
+           WHERE plan = 'managed' AND stage IN ('build','live') AND monthly_fee_paise >= 100
+             AND id NOT IN (SELECT client_id FROM invoices WHERE period = strftime('%Y-%m','now'))`
+        ).all();
+        for (const c of due) {
+          const r = await env.DB.prepare(
+            `INSERT INTO invoices (client_id, issue_date, due_date, period, description, amount_paise)
+             VALUES (?1, date('now'), date('now','start of month', ?2), strftime('%Y-%m','now'), 'Website care — ' || strftime('%m/%Y','now'), ?3)
+             RETURNING id, issue_date`
+          ).bind(c.id, `+${c.billing_day + 6} days`, c.monthly_fee_paise).first();
+          await setInvoiceNumber(env, r.id, r.issue_date);
+        }
+        await audit('invoice.monthly', 'invoice', null, `${due.length} created`);
+        return json({ ok: true, created: due.length });
+      }
+      case 'PATCH /invoices/:id': {
+        const b = await readJson(request);
+        if (!INV_STATUS.includes(b.status)) throw new HttpError(400, 'Invalid status.');
+        const paidOn = b.status === 'paid' ? (DATE_RE.test(b.paid_on) ? b.paid_on : new Date().toISOString().slice(0, 10)) : null;
+        const method = b.status === 'paid' && METHODS.includes(b.method) ? b.method : null;
+        const r = await env.DB.prepare('UPDATE invoices SET status = ?1, paid_on = ?2, method = ?3 WHERE id = ?4').bind(b.status, paidOn, method, id).run();
+        if (!r.meta.changes) throw new HttpError(404, 'Not found.');
+        await audit('invoice.status', 'invoice', id, b.status);
+        return json({ ok: true });
+      }
+
+      case 'GET /activity': {
+        const { results } = await env.DB.prepare('SELECT l.created_at, l.action, l.entity, l.entity_id, l.detail, a.email FROM audit_log l LEFT JOIN admin_users a ON a.id = l.user_id ORDER BY l.id DESC LIMIT 200').all();
+        return json({ ok: true, activity: results });
+      }
+      default: throw new HttpError(404, 'Not found.');
+    }
+  } catch (e) {
+    if (e instanceof HttpError) return json({ ok: false, error: e.message }, e.status);
+    console.error('admin api error', e?.message || e);
+    const msg = /CHECK constraint|UNIQUE constraint|FOREIGN KEY/.test(e?.message || '') ? 'That value isn’t allowed.' : 'Server error.';
+    return json({ ok: false, error: msg }, msg === 'Server error.' ? 500 : 400);
+  }
+}
+
+async function doLogin(request, env) {
+  if (!sameOrigin(request)) throw new HttpError(403, 'Forbidden.');
+  const b = await readJson(request, 2048);
+  const email = clean(b.email, 120).toLowerCase();
+  const password = String(b.password || '').slice(0, 200);
+  if (!email || !password) throw new HttpError(400, 'Enter email and password.');
+  const { token } = await login(env, await ipHash(request, env), email, password, request.headers.get('User-Agent'));
+  return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(token) });
+}
+
+async function dashboard(env) {
+  const q = (sql) => env.DB.prepare(sql).first();
+  const [leads, clients, money, overdue] = await Promise.all([
+    q(`SELECT SUM(status='new') AS new, SUM(status IN ('contacted','quoted')) AS open,
+         SUM(created_at > datetime('now','-30 days')) AS last30, SUM(status='won' AND updated_at > datetime('now','-30 days')) AS won30
+       FROM leads`),
+    q(`SELECT SUM(stage IN ('onboarding','design','build')) AS in_progress, SUM(stage='live') AS live,
+         COALESCE(SUM(CASE WHEN plan='managed' AND stage IN ('build','live') THEN monthly_fee_paise END),0) AS mrr_paise FROM clients`),
+    q(`SELECT COALESCE(SUM(CASE WHEN status='sent' THEN amount_paise END),0) AS unpaid_paise,
+         COALESCE(SUM(CASE WHEN status='paid' AND paid_on >= date('now','start of month') THEN amount_paise END),0) AS paid_month_paise FROM invoices`),
+    q(`SELECT COUNT(*) AS n, COALESCE(SUM(amount_paise),0) AS paise FROM invoices WHERE status='sent' AND due_date < date('now')`),
+  ]);
+  const { results: recent } = await env.DB.prepare('SELECT id, ref, created_at, name, need, status FROM leads ORDER BY id DESC LIMIT 6').all();
+  return { leads, clients, money, overdue, recent };
+}
+
+function clientFields(b, creating) {
+  const str = (k, max) => clean(b[k], max) || null;
+  const name = clean(b.name, 80);
+  if (name.length < 2) throw new HttpError(400, 'Name is required.');
+  const email = str('email', 120);
+  if (email && !EMAIL_RE.test(email)) throw new HttpError(400, 'Email doesn’t look right.');
+  const plan = ['build', 'managed'].includes(b.plan) ? b.plan : null;
+  if (!plan) throw new HttpError(400, 'Choose a plan.');
+  const stage = STAGES.includes(b.stage) ? b.stage : creating ? 'onboarding' : null;
+  if (!stage) throw new HttpError(400, 'Invalid stage.');
+  const day = Math.min(28, Math.max(1, parseInt(b.billing_day, 10) || 1));
+  return {
+    name, email, plan, stage, billing_day: day,
+    business: str('business', 120), phone: str('phone', 20), city: str('city', 60), domain: str('domain', 120), notes: str('notes', 4000),
+    setup_fee_paise: rupeesToPaise(b.setup_fee), monthly_fee_paise: rupeesToPaise(b.monthly_fee),
+  };
+}
+
+function rupeesToPaise(v) {
+  const n = Number(String(v ?? '').replace(/[,₹\s]/g, ''));
+  if (!Number.isFinite(n) || n < 0 || n > 1000000) return 0;
+  return Math.round(n * 100);
+}
+
+async function setInvoiceNumber(env, id, issueDate) {
+  const number = `INV-${issueDate.slice(0, 4)}${issueDate.slice(5, 7)}-${String(id).padStart(4, '0')}`;
+  await env.DB.prepare('UPDATE invoices SET number = ?1 WHERE id = ?2').bind(number, id).run();
+}
+
+function toCsv(rows) {
+  if (!rows.length) return '';
+  const cols = Object.keys(rows[0]);
+  // Prefix cells that start with = + - @ so spreadsheets don't run them as formulas (CSV injection)
+  const cell = (v) => {
+    let s = v == null ? '' : String(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  return '﻿' + [cols.join(','), ...rows.map((r) => cols.map((c) => cell(r[c])).join(','))].join('\r\n');
+}

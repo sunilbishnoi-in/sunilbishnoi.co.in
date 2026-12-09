@@ -1,46 +1,58 @@
-# Design direction — "Signboard & Ledger"
+# Design — warm, calm, readable
 
-The site should feel like it was made by one careful person in India, not by a template or an AI.
-Reference points: hand-painted shop signboards, a printed rate card, a ledger book. Print, not app.
+The site should feel like it was made by one careful person, not by a template or an AI.
+Colours and type follow the calm, warm look Claude uses: off-white paper, near-black ink, one clay accent, a serif for headings.
+
+## Who it's for (research)
+Small-business owners who don't have a website usually give one of three reasons:
+1. **"I don't need one, Instagram / Google Maps is enough"** — answered by *Why a website*: you own it, it shows up when people search, it works while you sleep.
+2. **"It's too expensive"** — answered by a fixed price from ₹4,999 shown on the first screen, and a price table with no hidden costs.
+3. **"I don't have time / I'm not technical"** — answered by the managed option: send changes on WhatsApp, I handle hosting, domain, updates.
+
+Indian SMB owners also care a lot about looking trustworthy, so the copy talks about looking professional and being easy to find.
+Sources: Clutch small-business website survey, GoDaddy small-business study, LinkedIn Work Change SMB report (India).
+
+The site is for **any** business — no industry categories.
 
 ## What we avoid (the "AI website" look)
 - Purple/indigo gradients, glow, glassmorphism, blurred blobs
 - Emoji or generic icon sets in front of every heading
-- Centered hero + two buttons + fake browser screenshot
-- Rows of identical rounded cards with an icon, a title and two lines
-- Made-up stats ("+38% orders", "#1 on Google"), fake testimonials, fake client logos
+- Made-up stats, fake testimonials, fake client logos
 - Words: elevate, seamless, unlock, empower, cutting-edge, next-level, transform, journey
 - "We" when it's one person
 
 ## Voice
-First person, plain English, short sentences, specific numbers. "I build it in about a week" — not "Our expert team delivers world-class solutions".
+First person, plain English, short sentences, specific numbers.
 
-## Palette (3 colours + ink)
+## Palette
 | Token | Hex | Use |
 |---|---|---|
-| paper | `#F5F0E6` | page background (warm, like paper) |
-| paper-2 | `#ECE5D6` | alternate bands, table heads |
-| ink | `#1C1B18` | text, rules, primary buttons |
-| ink-2 | `#4A473F` | secondary text |
-| sindoor | `#C2391B` | the one accent: links, highlights, key numbers |
-| leaf | `#2F5D3A` | success states only |
+| bg | `#faf9f5` | page background |
+| bg-2 | `#f0eee6` | alternate bands, table heads |
+| ink | `#141413` | text |
+| ink-2 | `#3d3d3a` | secondary text |
+| ink-3 | `#6b6a64` | hints, captions |
+| line / line-2 | `#e3e0d4` / `#cfcbbd` | borders |
+| clay | `#d97757` | decoration only (logo, accents on large shapes) |
+| clay-deep | `#b4532f` | buttons, links, highlighted words — passes AA on bg |
+| clay-soft | `#f5e3da` | focus ring, soft highlights |
+| ok | `#3f6b4a` | success |
 
-Contrast: ink on paper 15:1, ink-2 on paper 8:1, sindoor on paper 5.1:1 (AA for text).
-
-## Type (no web fonts — zero download, instant render)
-- Display: `"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif` — big, tight, sometimes italic for one word
-- Body: system sans (`system-ui, "Segoe UI", Roboto…`)
-- Labels, prices, step numbers: `ui-monospace, "Cascadia Mono", Consolas, monospace`, uppercase, letter-spaced
+## Type (self-hosted, no Google Fonts request)
+- Headings: **Source Serif 4** (variable) — `/assets/fonts/serif.woff2`, italic for one highlighted word
+- Body and UI: **Instrument Sans** (variable) — `/assets/fonts/sans.woff2`
+- `font-display: swap`, latin subset only (~135 KB total)
 
 ## Layout
-- Left-aligned, asymmetric. Hairline 1px ink rules between sections, not shadows.
-- Sections are numbered like a ledger: `01 — Services`.
-- Lists as rows separated by rules (like a rate card), not card grids.
-- Corners: 2px. Buttons are solid ink rectangles; hover flips to sindoor.
-- Hero right side: a printed "estimate slip" showing exactly what ₹4,999 buys.
+- Mobile first. Below 860px the nav collapses into a menu button; below 760px the price table becomes stacked cards.
+- Buttons are full-width on phones, minimum 44px tall.
+- Rounded corners 8–16px, soft borders instead of heavy shadows.
 
-## Motion
-Almost none. Underline slides on links, button colour change, popup fades in 150ms. Respects reduced motion.
+## Logo / favicon
+Plain SVG, no text inside: a clay rounded square with a rising half-sun over a line. Same shape inline in the header and as `/assets/favicon.svg`.
 
 ## Form success
-Native `<dialog>`: one heading, one sentence with their name and phone, a reference number, one Close button.
+Native `<dialog>`: a tick, "Thank you, {name}", their phone number, a reference number (SB-YYMM-0001), one Close button.
+
+## Admin panel
+Same palette and fonts. Sidebar on desktop, scrolling tab bar on phones. Plain tables, coloured status badges.

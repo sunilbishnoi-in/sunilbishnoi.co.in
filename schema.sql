@@ -1,26 +1,119 @@
--- D1 schema for enquiries. Apply: npm run db:schema
--- STRICT table: SQLite rejects values of the wrong type. Every text column has a length cap,
--- and enum-like columns only accept known values, so bad data can't get in even if the API has a bug.
+-- Full D1 schema. Apply: npm run db:schema (remote) / npm run db:local
+-- STRICT tables reject wrong types; every text column has a length cap; enum-like columns only accept known values.
+-- Money is stored as integer paise (₹1 = 100) to avoid rounding errors.
+
+-- ---------- Enquiries from the website ----------
 CREATE TABLE IF NOT EXISTS leads (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   ref          TEXT    UNIQUE CHECK (ref IS NULL OR ref GLOB 'SB-[0-9][0-9][0-9][0-9]-[0-9]*'),
   created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+  updated_at   TEXT    NOT NULL DEFAULT (datetime('now')),
   name         TEXT    NOT NULL CHECK (length(name) BETWEEN 2 AND 80),
   phone        TEXT    NOT NULL CHECK (length(phone) <= 20),
   phone_digits TEXT    NOT NULL CHECK (length(phone_digits) BETWEEN 10 AND 13 AND phone_digits NOT GLOB '*[^0-9]*'),
   email        TEXT    CHECK (email IS NULL OR (length(email) <= 120 AND email LIKE '%_@_%._%')),
   business     TEXT    CHECK (business IS NULL OR length(business) <= 120),
   city         TEXT    CHECK (city IS NULL OR length(city) <= 60),
-  type         TEXT    NOT NULL CHECK (type IN ('Food stall, cafe or restaurant','Clinic or doctor','Shop or retail','Salon, gym or coaching','Company or manufacturer','Something else')),
+  need         TEXT    NOT NULL CHECK (need IN ('new','redo','shop','care','unsure')),
   plan         TEXT    NOT NULL DEFAULT 'not-sure' CHECK (plan IN ('not-sure','build','managed')),
   message      TEXT    CHECK (message IS NULL OR length(message) <= 2000),
   page         TEXT    NOT NULL DEFAULT '/' CHECK (length(page) <= 120),
   ip_hash      TEXT    NOT NULL CHECK (length(ip_hash) = 64),
   country      TEXT    CHECK (country IS NULL OR length(country) <= 2),
-  status       TEXT    NOT NULL DEFAULT 'new' CHECK (status IN ('new','contacted','won','lost')),
-  mail_status  TEXT    NOT NULL DEFAULT 'pending' CHECK (mail_status IN ('pending','skipped','alert-sent','both-sent','failed'))
+  status       TEXT    NOT NULL DEFAULT 'new' CHECK (status IN ('new','contacted','quoted','won','lost')),
+  mail_status  TEXT    NOT NULL DEFAULT 'pending' CHECK (mail_status IN ('pending','skipped','alert-sent','both-sent','failed')),
+  client_id    INTEGER REFERENCES clients(id) ON DELETE SET NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_leads_ip_time     ON leads (ip_hash, created_at);
+CREATE INDEX IF NOT EXISTS idx_leads_phone_time  ON leads (phone_digits, created_at);
+CREATE INDEX IF NOT EXISTS idx_leads_status_time ON leads (status, created_at);
+
+CREATE TABLE IF NOT EXISTS lead_notes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_id    INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+  user_id    INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  body       TEXT    NOT NULL CHECK (length(body) BETWEEN 1 AND 2000)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_notes_lead ON lead_notes (lead_id, created_at);
+
+-- ---------- Clients & billing ----------
+CREATE TABLE IF NOT EXISTS clients (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+  updated_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+  name              TEXT    NOT NULL CHECK (length(name) BETWEEN 2 AND 80),
+  business          TEXT    CHECK (business IS NULL OR length(business) <= 120),
+  phone             TEXT    CHECK (phone IS NULL OR length(phone) <= 20),
+  email             TEXT    CHECK (email IS NULL OR (length(email) <= 120 AND email LIKE '%_@_%._%')),
+  city              TEXT    CHECK (city IS NULL OR length(city) <= 60),
+  plan              TEXT    NOT NULL CHECK (plan IN ('build','managed')),
+  stage             TEXT    NOT NULL DEFAULT 'onboarding' CHECK (stage IN ('onboarding','design','build','live','paused','cancelled')),
+  domain            TEXT    CHECK (domain IS NULL OR length(domain) <= 120),
+  setup_fee_paise   INTEGER NOT NULL DEFAULT 0 CHECK (setup_fee_paise BETWEEN 0 AND 100000000),
+  monthly_fee_paise INTEGER NOT NULL DEFAULT 0 CHECK (monthly_fee_paise BETWEEN 0 AND 10000000),
+  billing_day       INTEGER NOT NULL DEFAULT 1 CHECK (billing_day BETWEEN 1 AND 28),
+  notes             TEXT    CHECK (notes IS NULL OR length(notes) <= 4000)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_clients_stage ON clients (stage);
+
+CREATE TABLE IF NOT EXISTS invoices (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  number       TEXT    UNIQUE CHECK (number IS NULL OR number GLOB 'INV-[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9]*'),
+  client_id    INTEGER NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+  created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+  issue_date   TEXT    NOT NULL CHECK (issue_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  due_date     TEXT    NOT NULL CHECK (due_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  period       TEXT    CHECK (period IS NULL OR period GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+  description  TEXT    NOT NULL CHECK (length(description) BETWEEN 2 AND 300),
+  amount_paise INTEGER NOT NULL CHECK (amount_paise BETWEEN 100 AND 100000000),
+  status       TEXT    NOT NULL DEFAULT 'sent' CHECK (status IN ('draft','sent','paid','cancelled')),
+  paid_on      TEXT    CHECK (paid_on IS NULL OR paid_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  method       TEXT    CHECK (method IS NULL OR method IN ('upi','bank','cash','card','other')),
+  UNIQUE (client_id, period)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_invoices_status_due ON invoices (status, due_date);
+CREATE INDEX IF NOT EXISTS idx_invoices_client     ON invoices (client_id);
+
+-- ---------- Admin access ----------
+CREATE TABLE IF NOT EXISTS admin_users (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  email         TEXT    NOT NULL UNIQUE CHECK (length(email) <= 120),
+  pw_hash       TEXT    NOT NULL CHECK (length(pw_hash) = 64),
+  pw_salt       TEXT    NOT NULL CHECK (length(pw_salt) = 32),
+  pw_iter       INTEGER NOT NULL CHECK (pw_iter >= 100000),
+  created_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+  last_login_at TEXT,
+  failed_logins INTEGER NOT NULL DEFAULT 0,
+  locked_until  TEXT
 ) STRICT;
 
-CREATE INDEX IF NOT EXISTS idx_leads_ip_time    ON leads (ip_hash, created_at);
-CREATE INDEX IF NOT EXISTS idx_leads_phone_time ON leads (phone_digits, created_at);
-CREATE INDEX IF NOT EXISTS idx_leads_status_time ON leads (status, created_at);
+CREATE TABLE IF NOT EXISTS admin_sessions (
+  token_hash   TEXT    PRIMARY KEY CHECK (length(token_hash) = 64),
+  user_id      INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+  created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+  expires_at   TEXT    NOT NULL,
+  last_seen_at TEXT    NOT NULL DEFAULT (datetime('now')),
+  ip_hash      TEXT    NOT NULL,
+  user_agent   TEXT    CHECK (user_agent IS NULL OR length(user_agent) <= 300)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON admin_sessions (user_id);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+  ip_hash    TEXT    NOT NULL,
+  ok         INTEGER NOT NULL CHECK (ok IN (0,1))
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_attempts_ip_time ON login_attempts (ip_hash, created_at);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT    NOT NULL DEFAULT (datetime('now')),
+  user_id    INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+  action     TEXT    NOT NULL CHECK (length(action) <= 40),
+  entity     TEXT    CHECK (entity IS NULL OR length(entity) <= 20),
+  entity_id  INTEGER,
+  detail     TEXT    CHECK (detail IS NULL OR length(detail) <= 500)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_log (created_at);

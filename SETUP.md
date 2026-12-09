@@ -53,20 +53,28 @@ Cloudflare → **Turnstile → Add widget** → domain `sunilbishnoi.co.in`.
 - Bing Webmaster Tools → Search Console se import
 - Google Business Profile banao ("Website designer")
 
-## Leads kaise dekhein
-Cloudflare → D1 → `sb-leads` → Console:
-```sql
-SELECT ref, created_at, name, phone, type, plan, city, mail_status FROM leads ORDER BY id DESC LIMIT 50;
-UPDATE leads SET status = 'contacted' WHERE ref = 'SB-2612-0001';
-```
+## Admin panel — https://sunilbishnoi.co.in/admin/
+Yahan sab track hota hai:
+- **Dashboard** — naye enquiries, monthly recurring income (MRR), unpaid / overdue invoices
+- **Enquiries** — search, status (new → contacted → quoted → won / lost), notes, WhatsApp/Call button, CSV export, "Convert to client"
+- **Clients** — plan (one-time / managed), stage (onboarding → live), domain, setup fee, monthly fee, billing day
+- **Invoices** — "Create this month's invoices" (har managed client ka ek, duplicate nahi banta), manual invoice, "Mark paid" (UPI/bank/cash)
+- **Activity** — har change ka log (kisne, kab, kya)
+- **Settings** — password change, logout
 
-## Database security (already in place)
-- STRICT table with length and value checks on every column
-- Only parameterised queries (no SQL injection possible)
-- IPs stored only as salted SHA-256 hashes
-- 5 enquiries per IP per 10 min, repeat enquiries from the same phone merged for 30 min
-- Old enquiries auto-deleted after 12 months (except `won`)
-- Turn on **2FA** on your Cloudflare account — whoever logs in there can read the leads
+Pehla login: `ADMIN-LOGIN.txt` (sirf aapke computer pe, GitHub pe nahi jaata). Login ke baad Settings mein password badlo, phir file delete karo.
+Password bhool gaye? `npm run admin:create -- <aapka-email>` — naya password `ADMIN-LOGIN.txt` mein aa jayega.
+
+## Security (already in place)
+- Admin: PBKDF2 password hash (100k rounds), session cookie `__Host-` + HttpOnly + Secure + SameSite=Strict, 12 ghante mein expire
+- 5 galat password → account 15 min lock; ek IP se 10 galat try → 15 min block
+- Har data-change request same-site Origin check (CSRF se bachav), sirf JSON
+- Strict CSP: koi inline script/style nahi, sirf apne domain ki JS (esbuild bundle, hashed naam)
+- STRICT D1 tables, har column pe length/value check, sirf parameterised queries
+- IPs sirf salted SHA-256 hash ke roop mein; 5 enquiries / IP / 10 min
+- CSV export formula-injection se safe
+- Purani enquiries 12 mahine baad auto-delete (clients wali nahi)
+- Cloudflare account pe **2FA** zaroor on karo
 
 ## Local chalana
 ```powershell

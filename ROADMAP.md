@@ -43,7 +43,7 @@ Website plain HTML/CSS/JS hai (koi heavy framework nahi) → Lighthouse 95-100, 
 
 ## 4. Traffic plan (sabse zaroori)
 
-1. **Local SEO pages** — har industry ka page (`/clinic-website/`, `/restaurant-website/`…). Aage city × industry pages (`/clinic-website-jodhpur/`) — `scripts/build.mjs` mein data add karo, page apne aap banega.
+1. **Local SEO** — homepage already targets "website for small business in India". Next: city pages (`/website-jodhpur/`, `/website-jaipur/`) for any business — add data in `scripts/build.mjs`, the page builds itself.
 2. **Google Business Profile** — "Website designer near me" ke liye. Aaj hi banao.
 3. **Schema markup** (LocalBusiness, Service, FAQ) — already site mein hai → Google rich results + AI answers (ChatGPT/Gemini) mein naam aata hai.
 4. **Blog / guides** (month 2+): "Clinic ke liye website kyun zaruri", "Google Maps pe dukaan kaise laayein" — Hindi + English dono.
@@ -67,14 +67,14 @@ Website plain HTML/CSS/JS hai (koi heavy framework nahi) → Lighthouse 95-100, 
 |---|---|---|
 | **0 — Launch** | Week 1 | Site live, D1, Zoho mail, Turnstile, Search Console, Google Business Profile |
 | **1 — Proof** | Week 2-4 | 3 demo sites (street food, clinic, shop), portfolio section, 5 pehle clients (discount pe) |
-| **2 — Traffic** | Month 2-3 | 20+ city×industry pages, 8 blogs, Instagram reels, directory listings |
+| **2 — Traffic** | Month 2-3 | 10+ city pages, 8 blogs, Instagram reels, directory listings |
 | **3 — Systemize** | Month 3-4 | Client dashboard (login), D1 mein clients + invoices, monthly billing reminders (Zoho mail cron) |
-| **4 — Scale** | Month 5+ | Templates per industry (1 din mein delivery), freelancer team, Razorpay payments |
+| **4 — Scale** | Month 5+ | Ready templates (1 din mein delivery), freelancer team, Razorpay payments |
 
 ## 7. Aage ke prompts (copy-paste karo)
 
 1. "Portfolio section mein clinic aur street food ka demo site banao `/demo/clinic/` aur `/demo/food/`"
-2. "Jodhpur, Jaipur, Bikaner ke liye city × industry SEO pages banao"
+2. "Jodhpur, Jaipur, Bikaner ke liye city SEO pages banao"
 3. "Admin page banao jahan D1 ke saare leads dikhein (password protected, Cloudflare Access se)"
 4. "Clients aur invoices ke liye D1 tables + monthly bill reminder email (Cron Trigger) banao"
 5. "Blog section banao aur pehle 3 Hindi articles likho"
