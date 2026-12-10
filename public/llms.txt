@@ -1,11 +1,24 @@
 # Sunil Bishnoi — Websites for small businesses in India
 
-> Sunil Bishnoi is an independent web developer based in Rajasthan, India. He builds fast, simple websites for any small business across India (shops, clinics, cafés, service providers, coaching centres, companies) and can look after them every month.
+> Websites that bring customers. Software that saves hours.
+
+Sunil Bishnoi is an independent web and software developer based in Rajasthan, India. He builds fast, simple websites for any small business across India (shops, clinics, cafés, service providers, coaching centres, companies) and can look after them every month.
 
 ## Plans and prices (INR)
 - One-time build: from ₹4,999. Mobile-friendly website, WhatsApp and call buttons, Google Maps, enquiry form, domain and Google setup. The client owns it.
 - Fully managed: from ₹999 per month. Built, hosted, updated and maintained. Month to month, cancel any time.
 - Only other cost: the domain name, usually ₹500–1,200 a year.
+
+## Custom business software
+- Enquiry tracking (CRM), appointment and booking systems, WhatsApp reminders and auto-replies, stock and GST invoices, owner dashboards with daily summaries.
+- Built around how the business already works; quoted as a fixed price after a free call.
+- Details: https://sunilbishnoi.co.in/business-software/
+
+## Pages
+- Home, plans and prices: https://sunilbishnoi.co.in/
+- Business software and automation: https://sunilbishnoi.co.in/business-software/
+- Privacy policy: https://sunilbishnoi.co.in/privacy/
+- Terms of service: https://sunilbishnoi.co.in/terms/
 
 ## How it works
 1. Free quote: a short call, then a fixed written price.
@@ -26,6 +39,8 @@
 - **Can customers book, order or pay online?** Yes — booking forms, WhatsApp ordering, product catalogues and UPI/card payments through Razorpay are all possible. Tell me what you need and I’ll quote for it.
 - **What do I need to give you?** Your business name, what you offer, your prices if you want them shown, a few photos and your contact details. If you don’t have good photos or text, I help you write and arrange them.
 - **Do you build software or automation, not just websites?** Yes. I build custom systems such as enquiry and customer tracking (CRM), booking and appointment scheduling, WhatsApp reminders, stock lists, invoices and owner dashboards, for any kind of business. Tell me how your business works today and I will suggest what is worth automating.
+- **How much does a website cost for a small business in India?** Most small business websites in India cost between ₹5,000 and ₹50,000, depending on the number of pages and features. With me, a one-time build starts at ₹4,999, or a fully managed website starts at ₹999 a month. The only other cost is the domain name, usually ₹500–1,200 a year.
+- **Do you work with businesses outside Rajasthan?** Yes. I am based in Rajasthan and work with businesses anywhere in India over phone, WhatsApp and video calls. You see every step on a preview link, so there is no need to meet in person.
 - **How do payments work?** 50% to start and 50% once you approve the design, before it goes live. UPI or bank transfer, with a proper invoice. The managed plan is billed monthly, or yearly with two months free.
 
 ## Contact

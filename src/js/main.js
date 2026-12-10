@@ -158,12 +158,15 @@ if (dock && hero && contact && 'IntersectionObserver' in window) {
     const small = innerWidth < 960;
     const k = small ? 0.5 : 1;
     let px = 0, py = 0, p = 0, queued = false;
+    let top = parseFloat(getComputedStyle(stage).top) || 0;
+    // The story eases toward the scroll position instead of jumping with each wheel step.
     const draw = () => {
       queued = false;
       const r = track.getBoundingClientRect();
-      const top = parseFloat(getComputedStyle(stage).top) || 0;
       const run = r.height - stage.offsetHeight;
-      p = run > 0 ? Math.min(1, Math.max(0, (top - r.top) / run)) : 1;
+      const target = run > 0 ? Math.min(1, Math.max(0, (top - r.top) / run)) : 1;
+      p += (target - p) * 0.16;
+      if (Math.abs(target - p) < 0.0008) p = target; else queue();
       if (!anims.length) anims = screen.getAnimations({ subtree: true });
       for (const a of anims) a.currentTime = p * DUR;
       // The phone turns slowly toward you as the story plays, and leans toward the pointer.
@@ -171,12 +174,28 @@ if (dock && hero && contact && 'IntersectionObserver' in window) {
       stage.style.setProperty('--ry', `${((-16 + p * 12) * k + px * 18 * k).toFixed(2)}deg`);
     };
     const queue = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
+    // The search is typed in real time, at a person's pace, whatever the scroll speed.
+    const q = screen.querySelector('.g-q');
+    const caret = screen.querySelector('.caret');
+    if (q) {
+      const full = q.textContent;
+      let i = 0;
+      q.textContent = '';
+      const next = () => {
+        i += 1;
+        q.textContent = full.slice(0, i);
+        if (i >= full.length) { caret?.classList.add('idle'); return; }
+        const ch = full[i - 1];
+        setTimeout(next, 85 + Math.random() * 120 + (ch === ' ' ? 140 : 0));
+      };
+      setTimeout(next, 1100);
+    }
     if (fine) {
       addEventListener('pointermove', (e) => { px = e.clientX / innerWidth - 0.5; py = e.clientY / innerHeight - 0.5; stage.classList.add('live'); queue(); }, { passive: true });
       document.documentElement.addEventListener('pointerleave', () => { px = py = 0; stage.classList.remove('live'); queue(); });
     }
     addEventListener('scroll', queue, { passive: true });
-    addEventListener('resize', queue, { passive: true });
+    addEventListener('resize', () => { top = parseFloat(getComputedStyle(stage).top) || 0; queue(); }, { passive: true });
     queue();
   }
   if (!fine) return;
@@ -286,30 +305,46 @@ if (dock && hero && contact && 'IntersectionObserver' in window) {
   }
 })();
 
-// Laptop dashboard in the software section: pinned while you scroll, and the dashboard plays and scrolls inside it
+// Laptop dashboard in the software section: pinned while you scroll, and the dashboard plays and scrolls inside it.
+// The animation list is read once, the story eases toward the scroll position, and counters only
+// touch the page when their number changes, so scrolling stays smooth on slower phones.
 const lapTrack = document.querySelector('.lap-track');
-if (lapTrack) {
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (lapTrack && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
   const lapStage = lapTrack.querySelector('.lap-stage');
   const page = lapTrack.querySelector('.ld-page');
   const view = lapTrack.querySelector('.ld-view');
-  const counts = [...lapTrack.querySelectorAll('[data-count]')];
-  const fmt = (el, v) => { el.textContent = (el.hasAttribute('data-rupee') ? '₹' : '') + Math.round(v).toLocaleString('en-IN'); };
-  if (!reduce) {
-    let queued = false;
-    const measure = () => page.style.setProperty('--sd', `${Math.max(0, page.scrollHeight - view.clientHeight)}px`);
-    const draw = () => {
-      queued = false;
-      const r = lapTrack.getBoundingClientRect();
-      const p = Math.min(1, Math.max(0, (64 - r.top) / Math.max(1, r.height - lapStage.offsetHeight)));
-      lapTrack.getAnimations({ subtree: true }).forEach((a) => { a.currentTime = p * 10000; });
-      const c = Math.min(1, Math.max(0, (p - 0.1) / 0.25));
-      counts.forEach((el) => fmt(el, Number(el.dataset.count) * (1 - (1 - c) ** 3)));
-    };
-    const queue = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
-    addEventListener('scroll', queue, { passive: true });
-    addEventListener('resize', () => { measure(); queue(); });
-    measure();
-    draw();
-  }
+  const counts = [...lapTrack.querySelectorAll('[data-count]')].map((el) => ({ el, to: Number(el.dataset.count), rupee: el.hasAttribute('data-rupee'), shown: -1 }));
+  let anims = [];
+  let p = -1, target = 0, queued = false, near = false;
+  const read = () => {
+    const r = lapTrack.getBoundingClientRect();
+    target = Math.min(1, Math.max(0, (64 - r.top) / Math.max(1, r.height - lapStage.offsetHeight)));
+  };
+  const measure = () => { page.style.setProperty('--sd', `${Math.max(0, page.scrollHeight - view.clientHeight)}px`); anims = []; };
+  const draw = () => {
+    queued = false;
+    read();
+    p = p < 0 ? target : p + (target - p) * 0.14;
+    if (Math.abs(target - p) < 0.0006) p = target; else queue();
+    if (!anims.length) anims = lapTrack.getAnimations({ subtree: true }).filter((a) => String(a.animationName || '').startsWith('lp-'));
+    const t = p * 10000;
+    for (const a of anims) a.currentTime = t;
+    const c = Math.min(1, Math.max(0, (p - 0.1) / 0.22));
+    const e = 1 - (1 - c) ** 3;
+    for (const n of counts) {
+      const v = Math.round(n.to * e);
+      if (v !== n.shown) { n.shown = v; n.el.textContent = (n.rupee ? '₹' : '') + v.toLocaleString('en-IN'); }
+    }
+  };
+  function queue() { if (near && !queued) { queued = true; requestAnimationFrame(draw); } }
+  new IntersectionObserver(([en]) => { near = en.isIntersecting; queue(); }, { rootMargin: '100% 0px' }).observe(lapTrack);
+  addEventListener('scroll', queue, { passive: true });
+  addEventListener('resize', () => { measure(); queue(); });
+  addEventListener('load', () => { measure(); queue(); });
+  measure();
+  near = true; draw(); near = false;
 }
+
+// 404 page: show the address that was asked for, so it is clear which link is broken.
+const nfPath = document.querySelector('[data-nf-path]');
+if (nfPath) { let path = location.pathname; try { path = decodeURIComponent(path); } catch { /* keep it encoded */ } nfPath.textContent = path.length > 48 ? `${path.slice(0, 45)}…` : path; }
