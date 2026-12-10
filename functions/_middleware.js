@@ -2,6 +2,8 @@
 // so prices, contact details and the banner change without a redeploy.
 // Only HTML pages pass through here (see public/_routes.json); assets are served straight from the CDN.
 import { cachedSettings, DEFAULTS, rupees } from '../lib/settings.js';
+import { currentUser } from '../lib/auth.js';
+import { maintenancePage } from '../lib/maintenance.js';
 
 const HTML_PATHS = /^\/(index\.html)?$|^\/(privacy|terms|business-software)\/?(index\.html)?$/;
 
@@ -12,7 +14,19 @@ export async function onRequest(ctx) {
 
   const [res, s] = await Promise.all([next(), cachedSettings(env).catch(() => null)]);
   if (!s || !res.ok || !(res.headers.get('Content-Type') || '').includes('text/html')) return res;
-  if (Object.keys(DEFAULTS).every((k) => s[k] === DEFAULTS[k])) return res; // nothing changed: serve the file as built
+  // Maintenance mode: visitors get a 503 "back soon" page (search engines treat 503 as temporary).
+  // The logged-in owner still sees the real site, with a reminder bar at the top.
+  let ownerPreview = false;
+  if (s.maintenance_on === '1') {
+    ownerPreview = !!(await currentUser(request, env).catch(() => null));
+    if (!ownerPreview) {
+      return new Response(maintenancePage(s), {
+        status: 503,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '3600', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' },
+      });
+    }
+  }
+  if (!ownerPreview && Object.keys(DEFAULTS).every((k) => s[k] === DEFAULTS[k])) return res; // nothing changed: serve the file as built
 
   const text = (k) => ({
     opt_build: `One-time build (from ${rupees(s.price_starter_build)})`,
@@ -29,9 +43,20 @@ export async function onRequest(ctx) {
     .on('[data-s-wa]', { element(el) { if (wa) el.removeAttribute('hidden'); else el.setAttribute('hidden', ''); } })
     .on('[data-s-wa] a', { element(el) { if (wa) el.setAttribute('href', wa); } })
     .on('[data-s-busy]', { element(el) { if (s.accepting_work === '0') { el.removeAttribute('hidden'); el.setInnerContent(s.busy_message); } } })
-    .on('[data-s-banner]', { element(el) { if (s.banner_on === '1' && s.banner_text) el.removeAttribute('hidden'); } })
-    .on('[data-s-banner-text]', { element(el) { el.setInnerContent(s.banner_text || ''); } })
-    .on('[data-s-banner-link]', { element(el) { if (s.banner_link) { el.setAttribute('href', s.banner_link); el.removeAttribute('hidden'); } } })
+    .on('[data-s-banner]', { element(el) {
+      if (ownerPreview) {
+        el.removeAttribute('hidden'); el.setAttribute('class', 'site-banner sb--maint');
+      } else if (s.banner_on === '1' && s.banner_text) {
+        el.removeAttribute('hidden'); el.setAttribute('class', `site-banner sb--${s.banner_style || 'offer'}`);
+      }
+    } })
+    .on('[data-s-banner-text]', { element(el) { el.setInnerContent(ownerPreview ? 'Maintenance mode is ON. Visitors see the “back soon” page; only you can see the website.' : s.banner_text || ''); } })
+    .on('[data-s-banner-cta]', { element(el) { el.setInnerContent(ownerPreview ? 'Turn it off' : s.banner_cta || 'Find out more'); } })
+    .on('[data-s-banner-link]', { element(el) {
+      const href = ownerPreview ? '/admin/#/settings/website' : s.banner_link;
+      if (href) { el.setAttribute('href', href); el.removeAttribute('hidden'); }
+    } })
+    .on('[data-banner-close]', { element(el) { if (ownerPreview) el.remove(); } })
     .on('meta[name="description"], meta[property="og:description"], meta[name="twitter:description"]', { element(el) { el.setAttribute('content', swap(el.getAttribute('content'))); } })
     .transform(res);
 
@@ -39,6 +64,6 @@ export async function onRequest(ctx) {
   const h = new Headers(out.headers);
   h.delete('ETag');
   h.delete('Content-Length');
-  h.set('Cache-Control', 'public, max-age=0, must-revalidate');
+  h.set('Cache-Control', ownerPreview ? 'private, no-store' : 'public, max-age=0, must-revalidate');
   return new Response(out.body, { status: out.status, headers: h });
 }

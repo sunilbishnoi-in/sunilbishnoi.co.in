@@ -1,0 +1,37 @@
+/* "Back soon" page (maintenance mode). Warm paper, one slow animated mark, nothing else to load. */
+@font-face { font-family: "Source Serif"; src: url("/assets/fonts/serif.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: "Instrument Sans"; src: url("/assets/fonts/sans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+:root { --bg: #f6f4ee; --ink: #141413; --ink-2: #3d3d3a; --ink-3: #6b6a64; --line: #e4dfd2; --clay: #d97757; --clay-deep: #b4532f; --clay-soft: #f5e3da; }
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 2rem 1.25rem;
+  color: var(--ink); font: 400 1.0625rem/1.6 "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background:
+    radial-gradient(900px 480px at 85% -10%, #fbe1d2 0%, transparent 60%),
+    radial-gradient(700px 420px at -10% 110%, #e9e2f7 0%, transparent 60%),
+    var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+.m { width: min(100%, 560px); text-align: center; }
+.m-brand { margin: 0 0 2.2rem; font: 600 1.05rem/1 "Source Serif", Georgia, serif; letter-spacing: .01em; color: var(--clay-deep); }
+.m-art { position: relative; width: 112px; height: 112px; margin: 0 auto 2rem; display: grid; place-items: center; }
+.m-art svg { position: relative; width: 52px; height: 52px; fill: none; stroke: var(--clay-deep); stroke-width: 3.2; stroke-linejoin: round; stroke-linecap: round; animation: tilt 3.2s ease-in-out infinite; transform-origin: 30% 70%; }
+.m-art::before { content: ""; position: absolute; inset: 14px; border-radius: 50%; background: #fff; box-shadow: 0 10px 30px rgb(180 83 47 / .16), inset 0 0 0 1px var(--line); }
+.m-ring { position: absolute; inset: 0; border-radius: 50%; border: 1.5px dashed #e7b49c; animation: spin 18s linear infinite; }
+.m-ring--2 { inset: -14px; border-style: solid; border-color: transparent; border-top-color: var(--clay); border-right-color: #f0c2ab; animation-duration: 2.8s; }
+h1 { margin: 0 0 .8rem; font: 500 clamp(2rem, 6.5vw, 3rem)/1.1 "Source Serif", Georgia, serif; letter-spacing: -.02em; text-wrap: balance; }
+.m-msg { margin: 0 auto 1.4rem; max-width: 44ch; color: var(--ink-2); text-wrap: pretty; }
+.m-until { display: inline-flex; align-items: center; gap: .55rem; margin: 0 0 1.8rem; padding: .45rem .9rem; border-radius: 99px; background: #fff; border: 1px solid var(--line); font-weight: 600; font-size: .95rem; }
+.m-dot { width: 8px; height: 8px; border-radius: 50%; background: #2f8a4e; box-shadow: 0 0 0 0 rgb(47 138 78 / .5); animation: pulse 2s infinite; }
+.m-cta { display: flex; flex-wrap: wrap; gap: .6rem; justify-content: center; margin-bottom: 2rem; }
+.m-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: .6rem 1.15rem; border-radius: 12px; border: 1px solid #cdc8b8; background: #fff; color: var(--ink); font-weight: 600; font-size: .95rem; text-decoration: none; overflow-wrap: anywhere; transition: border-color .15s, transform .15s; }
+.m-btn:hover { border-color: var(--ink-3); transform: translateY(-1px); }
+.m-btn--wa { background: #1f7a4a; border-color: #1f7a4a; color: #fff; }
+.m-btn--wa:hover { background: #18663d; border-color: #18663d; }
+.m-btn:focus-visible { outline: 2px solid var(--clay-deep); outline-offset: 3px; }
+.m-foot { margin: 0; font-size: .85rem; color: var(--ink-3); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes tilt { 0%, 100% { transform: rotate(-8deg); } 50% { transform: rotate(10deg); } }
+@keyframes pulse { 70% { box-shadow: 0 0 0 7px rgb(47 138 78 / 0); } 100% { box-shadow: 0 0 0 0 rgb(47 138 78 / 0); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

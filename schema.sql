@@ -57,7 +57,9 @@ CREATE TABLE IF NOT EXISTS clients (
   setup_fee_paise   INTEGER NOT NULL DEFAULT 0 CHECK (setup_fee_paise BETWEEN 0 AND 100000000),
   monthly_fee_paise INTEGER NOT NULL DEFAULT 0 CHECK (monthly_fee_paise BETWEEN 0 AND 10000000),
   billing_day       INTEGER NOT NULL DEFAULT 1 CHECK (billing_day BETWEEN 1 AND 28),
-  notes             TEXT    CHECK (notes IS NULL OR length(notes) <= 4000)
+  notes             TEXT    CHECK (notes IS NULL OR length(notes) <= 4000),
+  gstin             TEXT    CHECK (gstin IS NULL OR length(gstin) = 15),
+  state             TEXT    CHECK (state IS NULL OR length(state) <= 40)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_clients_stage ON clients (stage);
 
@@ -76,6 +78,16 @@ CREATE TABLE IF NOT EXISTS invoices (
   method       TEXT    CHECK (method IS NULL OR method IN ('upi','bank','cash','card','other')),
   emailed_at   TEXT,
   emailed_to   TEXT    CHECK (emailed_to IS NULL OR length(emailed_to) <= 120),
+  items        TEXT    CHECK (items IS NULL OR (json_valid(items) AND length(items) <= 12000)),
+  tax_mode     TEXT    NOT NULL DEFAULT 'none' CHECK (tax_mode IN ('none','intra','inter')),
+  gst_rate     INTEGER NOT NULL DEFAULT 0 CHECK (gst_rate IN (0,5,12,18,28)),
+  subtotal_paise INTEGER CHECK (subtotal_paise IS NULL OR subtotal_paise BETWEEN 0 AND 100000000),
+  discount_paise INTEGER NOT NULL DEFAULT 0 CHECK (discount_paise BETWEEN 0 AND 100000000),
+  tax_paise    INTEGER NOT NULL DEFAULT 0 CHECK (tax_paise BETWEEN 0 AND 30000000),
+  sac          TEXT    CHECK (sac IS NULL OR sac GLOB '[0-9][0-9][0-9][0-9]*'),
+  bill_gstin   TEXT    CHECK (bill_gstin IS NULL OR length(bill_gstin) = 15),
+  place_of_supply TEXT CHECK (place_of_supply IS NULL OR length(place_of_supply) <= 40),
+  notes        TEXT    CHECK (notes IS NULL OR length(notes) <= 500),
   UNIQUE (client_id, period)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_invoices_status_due ON invoices (status, due_date);

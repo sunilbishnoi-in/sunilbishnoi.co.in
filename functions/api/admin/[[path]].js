@@ -4,6 +4,7 @@
 import { json, clean, ipHash, sameOrigin, crossSite, readJson, HttpError } from '../../../lib/http.js';
 import { login, currentUser, sessionCookie, clearCookie, changePassword, requestPasswordReset, resetPassword, SESSION_IDLE_MIN } from '../../../lib/auth.js';
 import { istDateTime, istDay } from '../../../lib/time.js';
+import { parseItems, computeInvoice, GSTIN_RE, STATE_NAMES, DEFAULT_SAC } from '../../../lib/gst.js';
 import { passwordResetCode, testEmail, sendZepto, sendLeadEmails, invoiceEmail } from '../../../lib/emails.js';
 import { readSettings, validate as validateSettings, forgetCachedSettings } from '../../../lib/settings.js';
 
@@ -28,7 +29,7 @@ export async function onRequest(ctx) {
     const route = `${method} /${parts.map((p) => (/^\d+$/.test(p) ? ':id' : p)).join('/')}`;
     const id = Number(parts.find((p) => /^\d+$/.test(p)) || 0);
 
-    if (route === 'POST /login') return await doLogin(request, env);
+    if (route === 'POST /login') return await doLogin(request, env, ctx);
     if (route === 'POST /forgot') {
       const b = await readJson(request, 1024);
       const email = clean(b.email, 120).toLowerCase();
@@ -195,9 +196,9 @@ export async function onRequest(ctx) {
       case 'POST /clients': {
         const c = clientFields(await readJson(request), true);
         const r = await env.DB.prepare(
-          `INSERT INTO clients (name, business, phone, email, city, plan, stage, domain, setup_fee_paise, monthly_fee_paise, billing_day, notes)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) RETURNING id`
-        ).bind(c.name, c.business, c.phone, c.email, c.city, c.plan, c.stage, c.domain, c.setup_fee_paise, c.monthly_fee_paise, c.billing_day, c.notes).first();
+          `INSERT INTO clients (name, business, phone, email, city, plan, stage, domain, setup_fee_paise, monthly_fee_paise, billing_day, notes, gstin, state)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) RETURNING id`
+        ).bind(c.name, c.business, c.phone, c.email, c.city, c.plan, c.stage, c.domain, c.setup_fee_paise, c.monthly_fee_paise, c.billing_day, c.notes, c.gstin, c.state).first();
         await audit('client.create', 'client', r.id, c.name);
         return json({ ok: true, id: r.id });
       }
@@ -205,8 +206,8 @@ export async function onRequest(ctx) {
         const c = clientFields(await readJson(request), false);
         const r = await env.DB.prepare(
           `UPDATE clients SET name=?1, business=?2, phone=?3, email=?4, city=?5, plan=?6, stage=?7, domain=?8,
-             setup_fee_paise=?9, monthly_fee_paise=?10, billing_day=?11, notes=?12, updated_at=datetime('now') WHERE id=?13`
-        ).bind(c.name, c.business, c.phone, c.email, c.city, c.plan, c.stage, c.domain, c.setup_fee_paise, c.monthly_fee_paise, c.billing_day, c.notes, id).run();
+             setup_fee_paise=?9, monthly_fee_paise=?10, billing_day=?11, notes=?12, gstin=?13, state=?14, updated_at=datetime('now') WHERE id=?15`
+        ).bind(c.name, c.business, c.phone, c.email, c.city, c.plan, c.stage, c.domain, c.setup_fee_paise, c.monthly_fee_paise, c.billing_day, c.notes, c.gstin, c.state, id).run();
         if (!r.meta.changes) throw new HttpError(404, 'Not found.');
         await audit('client.update', 'client', id, c.stage);
         return json({ ok: true });
@@ -227,17 +228,40 @@ export async function onRequest(ctx) {
 
       // ---- invoices ----
       case 'POST /invoices': {
-        const b = await readJson(request);
+        const b = await readJson(request, 32768);
         const clientId = Number(b.client_id);
-        const description = clean(b.description, 300);
-        const amount = rupeesToPaise(b.amount);
         const due = DATE_RE.test(b.due_date) ? b.due_date : null;
-        if (!clientId || description.length < 2 || amount < 100 || !due) throw new HttpError(400, 'Client, description, amount and due date are required.');
-        const r = await env.DB.prepare("INSERT INTO invoices (client_id, issue_date, due_date, description, amount_paise) VALUES (?1, date('now'), ?2, ?3, ?4) RETURNING id, issue_date")
-          .bind(clientId, due, description, amount).first();
+        if (!clientId || !due) throw new HttpError(400, 'Choose a client and a due date.');
+        const issue = DATE_RE.test(b.issue_date) ? b.issue_date : istDay();
+        if (due < issue) throw new HttpError(400, 'The due date can’t be before the invoice date.');
+        // Older form: one description + amount. New form: line items.
+        const rawItems = Array.isArray(b.items) ? b.items : [{ d: b.description, q: 1, rate: b.amount }];
+        let lines;
+        try { lines = parseItems(rawItems); } catch (e) { throw new HttpError(400, e.message); }
+        const taxMode = ['none', 'intra', 'inter'].includes(b.tax_mode) ? b.tax_mode : 'none';
+        const rate = taxMode === 'none' ? 0 : Number(b.gst_rate);
+        if (taxMode !== 'none' && ![5, 12, 18, 28].includes(rate)) throw new HttpError(400, 'Choose a GST rate (5, 12, 18 or 28%).');
+        const [client, st] = await Promise.all([
+          env.DB.prepare('SELECT id, gstin, state FROM clients WHERE id = ?1').bind(clientId).first(),
+          readSettings(env),
+        ]);
+        if (!client) throw new HttpError(404, 'Client not found.');
+        if (taxMode !== 'none' && !st.gstin) throw new HttpError(400, 'Add your GSTIN in Settings → Invoices & payments before making a GST invoice.');
+        const t = computeInvoice({ lines, discount: rupeesToPaise(b.discount), taxMode, rate });
+        if (t.total < 100) throw new HttpError(400, 'The invoice total must be at least ₹1.');
+        if (t.total > 100000000) throw new HttpError(400, 'The invoice total is too large.');
+        const billGstin = clean(b.bill_gstin, 15).toUpperCase() || client.gstin || null;
+        if (billGstin && !GSTIN_RE.test(billGstin)) throw new HttpError(400, 'The client’s GSTIN doesn’t look right (15 characters).');
+        const pos = STATE_NAMES.includes(b.place_of_supply) ? b.place_of_supply : client.state || null;
+        const sac = taxMode === 'none' ? null : (/^\d{4,8}$/.test(String(b.sac || '')) ? String(b.sac) : DEFAULT_SAC);
+        const description = (lines[0].d + (lines.length > 1 ? ` + ${lines.length - 1} more` : '')).slice(0, 300);
+        const r = await env.DB.prepare(
+          `INSERT INTO invoices (client_id, issue_date, due_date, description, amount_paise, items, tax_mode, gst_rate, subtotal_paise, discount_paise, tax_paise, sac, bill_gstin, place_of_supply, notes)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) RETURNING id, issue_date`
+        ).bind(clientId, issue, due, description, t.total, JSON.stringify(lines), taxMode, t.rate, t.subtotal, t.discount, t.tax, sac, billGstin, pos, clean(b.notes, 500) || null).first();
         await setInvoiceNumber(env, r.id, r.issue_date);
-        await audit('invoice.create', 'invoice', r.id, `₹${amount / 100}`);
-        return json({ ok: true, id: r.id });
+        audit('invoice.create', 'invoice', r.id, `₹${t.total / 100}${taxMode !== 'none' ? ` incl. ${t.rate}% GST` : ''}`);
+        return json({ ok: true, id: r.id, total: t.total });
       }
       case 'POST /invoices/monthly': {
         // One invoice per active managed client for the current month. UNIQUE(client_id, period) prevents duplicates.
@@ -335,6 +359,8 @@ async function read(route, id, request, env) {
       const DUE = "COALESCE(follow_up_on, date(created_at,'+330 minutes','+1 day'))";
       const OPEN = "status IN ('new','contacted','quoted')";
       if (LEAD_STATUS.includes(status)) { args.push(status); where.push(`status = ?${args.length}`); }
+      const need = url.searchParams.get('need');
+      if (/^[a-z]{2,10}$/.test(need || '')) { args.push(need); where.push(`need = ?${args.length}`); }
       if (['late', 'today', 'open'].includes(due)) {
         where.push(OPEN);
         if (due !== 'open') { args.push(istDay()); where.push(`${DUE} ${due === 'late' ? '<' : '='} ?${args.length}`); }
@@ -358,7 +384,8 @@ async function read(route, id, request, env) {
     }
     case 'GET /clients': {
       const { results } = await env.DB.prepare(
-        `SELECT c.id, c.name, c.business, c.phone, c.city, c.plan, c.stage, c.domain, c.monthly_fee_paise, c.created_at,
+        `SELECT c.id, c.name, c.business, c.phone, c.email, c.city, c.plan, c.stage, c.domain, c.monthly_fee_paise, c.setup_fee_paise, c.created_at, c.gstin, c.state,
+           (SELECT COALESCE(SUM(amount_paise),0) FROM invoices i WHERE i.client_id = c.id AND i.status = 'paid') AS paid_paise,
            (SELECT COALESCE(SUM(amount_paise),0) FROM invoices i WHERE i.client_id = c.id AND i.status = 'sent') AS due_paise,
            (SELECT COUNT(*) FROM invoices i WHERE i.client_id = c.id) AS invoice_count
          FROM clients c ORDER BY CASE c.stage WHEN 'cancelled' THEN 1 ELSE 0 END, c.id DESC LIMIT 500`
@@ -368,7 +395,7 @@ async function read(route, id, request, env) {
     case 'GET /clients/:id': {
       const [c, i] = await env.DB.batch([
         env.DB.prepare('SELECT * FROM clients WHERE id = ?1').bind(id),
-        env.DB.prepare('SELECT id, number, issue_date, due_date, description, amount_paise, status, paid_on, method FROM invoices WHERE client_id = ?1 ORDER BY id DESC').bind(id),
+        env.DB.prepare('SELECT id, number, issue_date, due_date, description, amount_paise, status, paid_on, method, tax_mode, tax_paise FROM invoices WHERE client_id = ?1 ORDER BY id DESC').bind(id),
       ]);
       if (!c.results[0]) throw new HttpError(404, 'Not found.');
       return { client: c.results[0], invoices: i.results };
@@ -377,7 +404,7 @@ async function read(route, id, request, env) {
       const status = url.searchParams.get('status');
       const overdue = status === 'overdue';
       const { results } = await env.DB.prepare(
-        `SELECT i.id, i.number, i.issue_date, i.due_date, i.description, i.amount_paise, i.status, i.paid_on, i.method, i.emailed_at,
+        `SELECT i.id, i.number, i.issue_date, i.due_date, i.description, i.amount_paise, i.status, i.paid_on, i.method, i.emailed_at, i.tax_mode, i.tax_paise,
            c.id AS client_id, c.name AS client_name, c.business AS client_business
          FROM invoices i JOIN clients c ON c.id = i.client_id
          ${overdue ? "WHERE i.status = 'sent' AND i.due_date < date('now')" : INV_STATUS.includes(status) ? 'WHERE i.status = ?1' : ''}
@@ -391,20 +418,25 @@ async function read(route, id, request, env) {
       return { invoice: inv, settings, mail: mailReady(env) };
     }
     case 'GET /activity': {
-      const { results } = await env.DB.prepare('SELECT l.created_at, l.action, l.entity, l.entity_id, l.detail, a.email FROM audit_log l LEFT JOIN admin_users a ON a.id = l.user_id ORDER BY l.id DESC LIMIT 200').all();
+      const { results } = await env.DB.prepare(
+        `SELECT l.id, l.created_at, l.action, l.entity, l.entity_id, l.detail, a.email,
+           CASE l.entity WHEN 'lead' THEN (SELECT name FROM leads WHERE id = l.entity_id)
+                         WHEN 'client' THEN (SELECT name FROM clients WHERE id = l.entity_id)
+                         WHEN 'invoice' THEN (SELECT number FROM invoices WHERE id = l.entity_id) END AS name
+         FROM audit_log l LEFT JOIN admin_users a ON a.id = l.user_id ORDER BY l.id DESC LIMIT 300`).all();
       return { activity: results };
     }
   }
   throw new HttpError(404, 'Not found.');
 }
 
-async function doLogin(request, env) {
+async function doLogin(request, env, ctx) {
   if (!sameOrigin(request)) throw new HttpError(403, 'Forbidden.');
   const b = await readJson(request, 2048);
   const email = clean(b.email, 120).toLowerCase();
   const password = String(b.password || '').slice(0, 200);
   if (!email || !password) throw new HttpError(400, 'Enter email and password.');
-  const { token } = await login(env, await ipHash(request, env), email, password, request.headers.get('User-Agent'));
+  const { token } = await login(env, await ipHash(request, env), email, password, request.headers.get('User-Agent'), (p) => ctx.waitUntil(p));
   return json({ ok: true, email, idle: SESSION_IDLE_MIN }, 200, { 'Set-Cookie': sessionCookie(token) });
 }
 
@@ -578,7 +610,15 @@ function clientFields(b, creating) {
     name, email, plan, stage, billing_day: day,
     business: str('business', 120), phone: str('phone', 20), city: str('city', 60), domain: str('domain', 120), notes: str('notes', 4000),
     setup_fee_paise: rupeesToPaise(b.setup_fee), monthly_fee_paise: rupeesToPaise(b.monthly_fee),
+    gstin: gstinOf(b.gstin), state: STATE_NAMES.includes(b.state) ? b.state : null,
   };
+}
+
+function gstinOf(v) {
+  const g = clean(v, 20).toUpperCase().replace(/\s/g, '');
+  if (!g) return null;
+  if (!GSTIN_RE.test(g)) throw new HttpError(400, 'Client GSTIN should be 15 characters, like 08ABCDE1234F1Z5.');
+  return g;
 }
 
 function rupeesToPaise(v) {
@@ -607,8 +647,9 @@ function toCsv(rows) {
 function invoiceRow(env, id) {
   return env.DB.prepare(
     `SELECT i.id, i.number, i.issue_date, i.due_date, i.period, i.description, i.amount_paise, i.status, i.paid_on, i.method, i.emailed_at, i.emailed_to,
+       i.items, i.tax_mode, i.gst_rate, i.subtotal_paise, i.discount_paise, i.tax_paise, i.sac, i.bill_gstin, i.place_of_supply, i.notes,
        c.id AS client_id, c.name AS client_name, c.business AS client_business, c.phone AS client_phone, c.email AS client_email,
-       c.city AS client_city, c.domain AS client_domain
+       c.city AS client_city, c.domain AS client_domain, c.state AS client_state
      FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = ?1`
   ).bind(id).first();
 }

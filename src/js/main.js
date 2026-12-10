@@ -13,6 +13,17 @@ if (menuBtn && nav) {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 }
 
+// Announcement bar: the × hides it for this visit (it comes back if the text changes).
+const annBar = document.querySelector('[data-s-banner]:not([hidden])');
+if (annBar) {
+  const key = 'sb_banner_' + (annBar.textContent || '').trim().slice(0, 80);
+  try { if (sessionStorage.getItem(key)) annBar.hidden = true; } catch { /* private mode */ }
+  annBar.querySelector('[data-banner-close]')?.addEventListener('click', () => {
+    annBar.hidden = true;
+    try { sessionStorage.setItem(key, '1'); } catch { /* private mode */ }
+  });
+}
+
 const form = document.getElementById('lead-form');
 
 // "Ask about…" buttons preselect the plan

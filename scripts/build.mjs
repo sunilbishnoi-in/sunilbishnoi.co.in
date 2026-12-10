@@ -13,7 +13,7 @@ const YEAR = new Date().getFullYear();
 
 // ---------- assets ----------
 await mkdir(join(ASSETS, 'fonts'), { recursive: true });
-for (const f of await readdir(ASSETS)) if (/^(site|admin|main)-[A-Z0-9]+\.(js|css)$/i.test(f)) await rm(join(ASSETS, f));
+for (const f of await readdir(ASSETS)) if (/^(site|admin|admin-app|main)-[A-Z0-9]+\.(js|css)$/i.test(f)) await rm(join(ASSETS, f));
 
 const FONTS = {
   'serif.woff2': '@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2',
@@ -143,7 +143,7 @@ ${fontPreload}
 ${[BUSINESS, WEBSITE, PERSON, ...schema].map(jsonLd).join('\n')}
 </head>
 <body>
-<div class="site-banner" data-s-banner hidden><p><span data-s-banner-text></span> <a data-s-banner-link hidden href="/">Find out more</a></p></div>
+<div class="site-banner sb--offer" data-s-banner hidden role="region" aria-label="Announcement"><div class="sb-in"><span class="sb-dot" aria-hidden="true"></span><p class="sb-text" data-s-banner-text></p><a class="sb-link" data-s-banner-link hidden href="/"><span data-s-banner-cta>Find out more</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg></a><button class="sb-x" type="button" data-banner-close aria-label="Hide announcement"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="wrap">
