@@ -2,9 +2,9 @@
 // Safety: same-origin check on writes, HttpOnly SameSite=Strict session cookie, parameterised SQL only,
 // allow-listed fields and values, audit log for every change.
 import { json, clean, ipHash, sameOrigin, crossSite, readJson, HttpError } from '../../../lib/http.js';
-import { login, currentUser, sessionCookie, clearCookie, changePassword, requestPasswordReset, resetPassword } from '../../../lib/auth.js';
+import { login, currentUser, sessionCookie, clearCookie, changePassword, requestPasswordReset, resetPassword, SESSION_IDLE_MIN } from '../../../lib/auth.js';
 import { istDateTime, istDay } from '../../../lib/time.js';
-import { passwordReset, testEmail, sendZepto, sendLeadEmails, invoiceEmail } from '../../../lib/emails.js';
+import { passwordResetCode, testEmail, sendZepto, sendLeadEmails, invoiceEmail } from '../../../lib/emails.js';
 import { readSettings, validate as validateSettings, forgetCachedSettings } from '../../../lib/settings.js';
 
 const OWNER_EMAIL = 'contact@sunilbishnoi.co.in';
@@ -33,13 +33,15 @@ export async function onRequest(ctx) {
       const b = await readJson(request, 1024);
       const email = clean(b.email, 120).toLowerCase();
       if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Enter the admin email address.');
-      if (!mailReady(env)) throw new HttpError(503, 'Email is not set up yet, so a reset link can’t be sent. Use: npm run admin:create');
-      const origin = new URL(request.url).origin;
+      const devLog = String(env.DEV_MAIL_LOG ?? '').trim() === '1'; // local testing only: the code is printed in the terminal; never set in production
+      if (!mailReady(env) && !devLog) throw new HttpError(503, 'Email is not set up yet, so a code can’t be sent. Use: npm run admin:create');
+      const country = request.cf?.country || '';
       await requestPasswordReset(env, {
-        ipH: await ipHash(request, env), email, origin, country: request.cf?.country || '',
+        ipH: await ipHash(request, env), email,
         // Sent in the background so the response time is the same whether or not the account exists.
-        send: async ({ to, link, country, minutes }) => {
-          const m = passwordReset({ link, country, minutes });
+        send: async ({ to, code, minutes }) => {
+          if (devLog && !mailReady(env)) { console.log(`[dev] reset code for ${to}: ${code}`); return; }
+          const m = passwordResetCode({ code, minutes, country });
           ctx.waitUntil(sendZepto(env, { to, subject: m.subject, html: m.html, text: m.text }).catch((e) => console.error('reset mail failed', e.message)));
         },
       });
@@ -47,7 +49,9 @@ export async function onRequest(ctx) {
     }
     if (route === 'POST /reset') {
       const b = await readJson(request, 1024);
-      const userId = await resetPassword(env, String(b.token || ''), String(b.password || ''));
+      const email = clean(b.email, 120).toLowerCase();
+      if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Enter the admin email address.');
+      const userId = await resetPassword(env, { ipH: await ipHash(request, env), email, code: String(b.code || '').replace(/\s/g, ''), next: String(b.password || '').slice(0, 200) });
       await env.DB.prepare('INSERT INTO audit_log (user_id, action, entity, entity_id) VALUES (?1, ?2, ?3, ?4)').bind(userId, 'password.reset', 'user', userId).run();
       return json({ ok: true });
     }
@@ -59,14 +63,16 @@ export async function onRequest(ctx) {
       const [session, out] = await Promise.all([sessionP, read(route, id, request, env).then((v) => ({ v }), (e) => ({ e }))]);
       if (!session) throw new HttpError(401, 'Please log in.');
       if (out.e) throw out.e;
-      return json({ ok: true, email: session.user.email, ...out.v });
+      return json({ ok: true, email: session.user.email, idle: SESSION_IDLE_MIN, ...out.v });
     }
     const session = await sessionP;
     if (!session) throw new HttpError(401, 'Please log in.');
     const u = session.user;
-    const audit = (action, entity, entityId, detail) =>
-      env.DB.prepare('INSERT INTO audit_log (user_id, action, entity, entity_id, detail) VALUES (?1, ?2, ?3, ?4, ?5)')
-        .bind(u.id, action, entity, entityId ?? null, detail ? String(detail).slice(0, 500) : null).run();
+    // The audit row is written in the background, so the response doesn't wait for a second database trip.
+    const audit = (action, entity, entityId, detail) => {
+      ctx.waitUntil(env.DB.prepare('INSERT INTO audit_log (user_id, action, entity, entity_id, detail) VALUES (?1, ?2, ?3, ?4, ?5)')
+        .bind(u.id, action, entity, entityId ?? null, detail ? String(detail).slice(0, 500) : null).run().catch((e) => console.error('audit failed', e.message)));
+    };
 
     switch (route) {
       case 'POST /logout':
@@ -140,19 +146,28 @@ export async function onRequest(ctx) {
       // ---- leads ----
       case 'PATCH /leads/:id': {
         const b = await readJson(request);
+        if ('follow_up_on' in b) {
+          const f = b.follow_up_on === null || b.follow_up_on === '' ? null : DATE_RE.test(b.follow_up_on) ? b.follow_up_on : undefined;
+          if (f === undefined) throw new HttpError(400, 'Invalid follow-up date.');
+          const r = await env.DB.prepare("UPDATE leads SET follow_up_on = ?1, updated_at = datetime('now') WHERE id = ?2").bind(f, id).run();
+          if (!r.meta.changes) throw new HttpError(404, 'Not found.');
+          audit('lead.followup', 'lead', id, f || 'cleared');
+          return json({ ok: true, follow_up_on: f });
+        }
         if (!LEAD_STATUS.includes(b.status)) throw new HttpError(400, 'Invalid status.');
-        const r = await env.DB.prepare("UPDATE leads SET status = ?1, updated_at = datetime('now') WHERE id = ?2").bind(b.status, id).run();
+        // Closing an enquiry clears its follow-up.
+        const r = await env.DB.prepare("UPDATE leads SET status = ?1, follow_up_on = CASE WHEN ?1 IN ('won','lost') THEN NULL ELSE follow_up_on END, updated_at = datetime('now') WHERE id = ?2").bind(b.status, id).run();
         if (!r.meta.changes) throw new HttpError(404, 'Not found.');
-        await audit('lead.status', 'lead', id, b.status);
+        audit('lead.status', 'lead', id, b.status);
         return json({ ok: true });
       }
       case 'POST /leads/:id/notes': {
         const b = await readJson(request);
         const body = clean(b.body, 2000);
         if (!body) throw new HttpError(400, 'Note is empty.');
-        await env.DB.prepare('INSERT INTO lead_notes (lead_id, user_id, body) VALUES (?1, ?2, ?3)').bind(id, u.id, body).run();
-        await audit('lead.note', 'lead', id);
-        return json({ ok: true });
+        const n = await env.DB.prepare('INSERT INTO lead_notes (lead_id, user_id, body) VALUES (?1, ?2, ?3) RETURNING id, created_at, body').bind(id, u.id, body).first();
+        audit('lead.note', 'lead', id);
+        return json({ ok: true, note: { ...n, author: u.email } });
       }
       case 'POST /leads/:id/convert': {
         const lead = await env.DB.prepare('SELECT name, business, phone, email, city, plan, client_id FROM leads WHERE id = ?1').bind(id).first();
@@ -312,21 +327,30 @@ async function read(route, id, request, env) {
     case 'GET /live': return live(env);
     case 'GET /leads': {
       const status = url.searchParams.get('status');
+      const due = url.searchParams.get('due');
       const q = clean(url.searchParams.get('q'), 60);
       const where = [];
       const args = [];
+      // Next-action date: the follow-up date, or (none set) a first reply due the day after the enquiry came in (IST).
+      const DUE = "COALESCE(follow_up_on, date(created_at,'+330 minutes','+1 day'))";
+      const OPEN = "status IN ('new','contacted','quoted')";
       if (LEAD_STATUS.includes(status)) { args.push(status); where.push(`status = ?${args.length}`); }
+      if (['late', 'today', 'open'].includes(due)) {
+        where.push(OPEN);
+        if (due !== 'open') { args.push(istDay()); where.push(`${DUE} ${due === 'late' ? '<' : '='} ?${args.length}`); }
+      }
       if (q) { args.push(`%${q.replace(/[%_]/g, '')}%`); where.push(`(name LIKE ?${args.length} OR phone LIKE ?${args.length} OR business LIKE ?${args.length} OR city LIKE ?${args.length} OR ref LIKE ?${args.length})`); }
       const [list, counts] = await env.DB.batch([
-        env.DB.prepare(`SELECT id, ref, created_at, name, phone, business, city, need, plan, status, mail_status FROM leads
-           ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT 200`).bind(...args),
+        env.DB.prepare(`SELECT id, ref, created_at, name, phone, business, city, need, plan, status, mail_status, follow_up_on,
+             CASE WHEN ${OPEN} THEN ${DUE} END AS due FROM leads
+           ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${due ? `${DUE}, id` : 'id DESC'} LIMIT 200`).bind(...args),
         env.DB.prepare('SELECT status, COUNT(*) AS n FROM leads GROUP BY status'),
       ]);
-      return { leads: list.results, counts: Object.fromEntries(counts.results.map((c) => [c.status, c.n])) };
+      return { leads: list.results, counts: Object.fromEntries(counts.results.map((c) => [c.status, c.n])), today: istDay() };
     }
     case 'GET /leads/:id': {
       const [l, n] = await env.DB.batch([
-        env.DB.prepare('SELECT id, ref, created_at, updated_at, name, phone, email, business, city, need, plan, message, page, country, status, mail_status, mail_error, client_id FROM leads WHERE id = ?1').bind(id),
+        env.DB.prepare('SELECT id, ref, created_at, updated_at, name, phone, email, business, city, need, plan, message, page, country, status, mail_status, mail_error, client_id, follow_up_on FROM leads WHERE id = ?1').bind(id),
         env.DB.prepare('SELECT n.id, n.created_at, n.body, a.email AS author FROM lead_notes n LEFT JOIN admin_users a ON a.id = n.user_id WHERE lead_id = ?1 ORDER BY n.id DESC').bind(id),
       ]);
       if (!l.results[0]) throw new HttpError(404, 'Not found.');
@@ -381,7 +405,7 @@ async function doLogin(request, env) {
   const password = String(b.password || '').slice(0, 200);
   if (!email || !password) throw new HttpError(400, 'Enter email and password.');
   const { token } = await login(env, await ipHash(request, env), email, password, request.headers.get('User-Agent'));
-  return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(token) });
+  return json({ ok: true, email, idle: SESSION_IDLE_MIN }, 200, { 'Set-Cookie': sessionCookie(token) });
 }
 
 // Everything the home screen needs in ONE round trip to the database.
@@ -405,13 +429,49 @@ async function dashboard(env) {
     q("SELECT COUNT(DISTINCT visitor) AS n FROM pageviews WHERE last_seen > datetime('now','-75 seconds')"),
     q('SELECT COUNT(*) AS views, COUNT(DISTINCT visitor) AS visitors FROM pageviews WHERE day = ?1', today),
     q('SELECT path, COUNT(*) AS views FROM pageviews WHERE day >= ?1 GROUP BY path ORDER BY views DESC LIMIT 5', from30),
+    // 11: open enquiries by follow-up day (no date set = reply due the day after it came in)
+    q(`SELECT due, COUNT(*) AS n FROM (SELECT COALESCE(follow_up_on, date(created_at,'+330 minutes','+1 day')) AS due FROM leads
+        WHERE status IN ('new','contacted','quoted')) GROUP BY due`),
+    // 12: the follow-ups to do first
+    q(`SELECT id, ref, name, status, need, COALESCE(follow_up_on, date(created_at,'+330 minutes','+1 day')) AS due, follow_up_on IS NOT NULL AS planned
+        FROM leads WHERE status IN ('new','contacted','quoted') ORDER BY due, id LIMIT 8`),
+    // 13: how long open enquiries have been waiting
+    q(`SELECT CASE WHEN d < 2 THEN 0 WHEN d < 4 THEN 1 WHEN d < 8 THEN 2 WHEN d < 15 THEN 3 ELSE 4 END AS b, COUNT(*) AS n
+        FROM (SELECT julianday('now') - julianday(created_at) AS d FROM leads WHERE status IN ('new','contacted','quoted')) GROUP BY b`),
+    // 14: pipeline, last 90 days
+    q("SELECT status, COUNT(*) AS n FROM leads WHERE created_at > datetime('now','-90 days') GROUP BY status"),
+    // 15–16: money per month, last 6 months (billed by issue date, received by paid date)
+    q("SELECT substr(issue_date,1,7) AS m, SUM(amount_paise) AS p FROM invoices WHERE status != 'cancelled' AND issue_date >= date('now','start of month','-5 months') GROUP BY m"),
+    q("SELECT substr(paid_on,1,7) AS m, SUM(amount_paise) AS p FROM invoices WHERE status = 'paid' AND paid_on >= date('now','start of month','-5 months') GROUP BY m"),
+    // 17: unpaid invoices by how late they are
+    q(`SELECT CASE WHEN due_date >= date('now') THEN 0 WHEN due_date >= date('now','-30 days') THEN 1 WHEN due_date >= date('now','-60 days') THEN 2 ELSE 3 END AS b,
+        COUNT(*) AS n, SUM(amount_paise) AS p FROM invoices WHERE status = 'sent' GROUP BY b`),
+    // 18: hours until the first status change, last 90 days
+    q(`SELECT AVG((julianday(a.first) - julianday(l.created_at)) * 24) AS h, COUNT(*) AS n FROM leads l
+        JOIN (SELECT entity_id, MIN(created_at) AS first FROM audit_log WHERE action = 'lead.status' AND entity = 'lead' GROUP BY entity_id) a ON a.entity_id = l.id
+        WHERE l.created_at > datetime('now','-90 days')`),
+    // 19: what people ask for, last 90 days
+    q("SELECT need, COUNT(*) AS n FROM leads WHERE created_at > datetime('now','-90 days') GROUP BY need ORDER BY n DESC"),
   ]);
   const one = (i) => r[i].results[0] || {};
   const all = (i) => r[i].results;
   return {
     leads: one(0), clients: one(1), money: one(2), overdue: one(3), recent: all(4), due: all(5),
     traffic: { series: fillDays(from30, 30, all(6), all(7)), live: one(8).n || 0, today: one(9), pages: all(10) },
+    followups: { byDay: all(11), next: all(12), today }, ageing: all(13), pipeline: Object.fromEntries(all(14).map((x) => [x.status, x.n])),
+    revenue: months6(all(15), all(16)), receivables: all(17), response: one(18), needs: all(19),
   };
+}
+
+// The last six months (oldest first), with billed and received amounts in paise.
+function months6(billed, paid) {
+  const b = Object.fromEntries(billed.map((r) => [r.m, r.p])), p = Object.fromEntries(paid.map((r) => [r.m, r.p]));
+  const now = new Date();
+  return Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5 + i, 1));
+    const m = d.toISOString().slice(0, 7);
+    return { m, billed: b[m] || 0, paid: p[m] || 0 };
+  });
 }
 
 // Visitor analytics for the last `days` days (IST), compared with the period before.

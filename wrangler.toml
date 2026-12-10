@@ -6,3 +6,8 @@ pages_build_output_dir = "public"
 binding = "DB"
 database_name = "sb-leads"
 database_id = "3cdc05d0-06c8-4d0e-adde-58b437b34d34"
+
+# One-time password-reset codes (hashed, expire after 5 minutes)
+[[kv_namespaces]]
+binding = "OTP_KV"
+id = "beb03d7015cd4091925c03e3aa598eb8"

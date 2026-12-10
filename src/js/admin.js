@@ -1,4 +1,4 @@
-import { areaChart, barChart, barList, splitBar, funnel, heatmap, columns } from './charts.js';
+import { areaChart, barChart, barList, splitBar, funnel, heatmap, columns, toneColumns, groupedColumns, donut } from './charts.js';
 import { SITE } from '../site.mjs';
 
 // Admin panel. Plain DOM, hash routing. All data is set with textContent — never innerHTML — so stored text can't inject markup.
@@ -11,7 +11,7 @@ const STAGES = ['onboarding', 'design', 'build', 'live', 'paused', 'cancelled'];
 const MAIL = { pending: 'Sending…', skipped: 'Not sent', 'alert-sent': 'Sent to you', 'both-sent': 'Sent to customer (you in CC)', failed: 'Failed' };
 let me = null;
 try { const m = JSON.parse(sessionStorage.getItem('sb_me') || 'null'); if (m?.email) me = m; } catch { /* no cache */ }
-const rememberMe = (m) => { me = m; try { m ? sessionStorage.setItem('sb_me', JSON.stringify({ email: m.email })) : sessionStorage.removeItem('sb_me'); } catch { /* ignore */ } };
+const rememberMe = (m) => { me = m; if (m) lastActive = Date.now(); try { m ? sessionStorage.setItem('sb_me', JSON.stringify({ email: m.email })) : sessionStorage.removeItem('sb_me'); } catch { /* ignore */ } };
 let newCount = 0;
 
 // ---------- tiny DOM helper ----------
@@ -80,7 +80,7 @@ async function request(path, method, body, quiet = false) {
       credentials: 'same-origin',
     });
     const out = await res.json().catch(() => ({ ok: false, error: 'Unexpected response.' }));
-    if (res.status === 401 && !PUBLIC.includes(path)) { rememberMe(null); cache.clear(); location.hash = '#/login'; throw new Error('Please log in.'); }
+    if (res.status === 401 && !PUBLIC.includes(path)) { if (me) sessionStorage.setItem('sb_bye', 'Your session ended. Please log in again.'); rememberMe(null); cache.clear(); location.hash = '#/login'; throw new Error('Please log in.'); }
     if (!res.ok || !out.ok) throw new Error(out.error || 'Request failed.');
     return out;
   } finally { if (!quiet) setLoading(-1); }
@@ -93,7 +93,7 @@ function load(path, quiet = false) {
 }
 const cached = (path) => cache.has(path);
 async function api(path, { method = 'GET', body, fresh = false } = {}) {
-  if (method !== 'GET') { const out = await request(path, method, body); cache.clear(); setTimeout(warm, 300); return out; }
+  if (method !== 'GET') { const out = await request(path, method, body); if (!PUBLIC.includes(path)) staleAll(); return out; }
   const hit = cache.get(path);
   if (!fresh && hit && Date.now() - hit.t < 600000) {
     if (Date.now() - hit.t > 15000) revalidate(path, hit);
@@ -101,6 +101,11 @@ async function api(path, { method = 'GET', body, fresh = false } = {}) {
   }
   return load(path);
 }
+// After a change, every remembered page is marked stale instead of thrown away: the next page still opens
+// instantly from memory and refreshes itself in the background (no blank wait after each click).
+function staleAll() { for (const v of cache.values()) v.t = Math.min(v.t, Date.now() - 16000); }
+// Edit a remembered answer in place (optimistic update), so the screen changes the moment you click.
+function patchCache(path, fn) { const hit = cache.get(path); if (hit) { hit.v = fn(structuredClone(hit.v)) || hit.v; } }
 // Refresh a remembered answer quietly; redraw the page only if the data changed and you're not typing.
 function revalidate(path, hit) {
   if (inflight.has(path)) return;
@@ -122,11 +127,17 @@ function warm() {
   'requestIdleCallback' in window ? requestIdleCallback(run, { timeout: 1500 }) : setTimeout(run, 400);
 }
 // Runs an action with a busy button and shows errors as a toast.
+// The button reacts on the same frame (pressed look + spinner); the label only changes if the server is slow.
 async function busy(btn, fn) {
-  const label = btn.textContent;
+  const label = [...btn.childNodes];
   btn.disabled = true;
-  btn.textContent = 'Working…';
-  try { await fn(); } catch (x) { toast(x.message, true); } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = label; } }
+  btn.classList.add('is-busy');
+  btn.setAttribute('aria-busy', 'true');
+  const slow = setTimeout(() => { if (btn.isConnected) btn.replaceChildren(h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Working…'); }, 350);
+  try { await fn(); } catch (x) { toast(x.message, true); } finally {
+    clearTimeout(slow);
+    if (btn.isConnected) { btn.disabled = false; btn.classList.remove('is-busy'); btn.removeAttribute('aria-busy'); btn.replaceChildren(...label); }
+  }
 }
 
 // ---------- icons (SVG built with DOM calls, CSP-safe) ----------
@@ -327,7 +338,12 @@ document.addEventListener('keydown', (e) => {
 });
 
 const errorBox = () => h('div', { class: 'err', role: 'alert' });
-async function logout() { try { await api('logout', { method: 'POST' }); } catch { /* ignore */ } rememberMe(null); cache.clear(); location.hash = '#/login'; }
+async function logout(why) {
+  try { await request('logout', 'POST'); } catch { /* already signed out */ }
+  rememberMe(null); cache.clear();
+  if (typeof why === 'string') sessionStorage.setItem('sb_bye', why);
+  location.hash = '#/login';
+}
 
 // ---------- public pages: login / forgot / reset ----------
 function authCard(title, intro, ...kids) {
@@ -337,73 +353,173 @@ function authCard(title, intro, ...kids) {
   document.title = `${title} · Admin`;
 }
 
+// Password input with a show/hide button. The button is a real <button> with aria-pressed, so screen readers announce it.
+function pwField(attrs) {
+  const input = h('input', { type: 'password', spellcheck: 'false', autocapitalize: 'off', ...attrs });
+  const eye = h('button', { type: 'button', class: 'pw-eye', 'aria-label': 'Show password', 'aria-pressed': 'false', title: 'Show password' }, icon('eye'));
+  eye.addEventListener('click', () => {
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    eye.setAttribute('aria-pressed', String(show));
+    eye.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    eye.title = show ? 'Hide password' : 'Show password';
+    eye.classList.toggle('on', show);
+    input.focus({ preventScroll: true });
+  });
+  const wrap = h('span', { class: 'pw' }, input, eye);
+  wrap.input = input;
+  return wrap;
+}
+
 function loginPage() {
   const err = errorBox();
-  const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true });
-  const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
+  const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', required: true, maxlength: 120 });
+  const password = pwField({ name: 'password', autocomplete: 'current-password', required: true, maxlength: 200 });
   const btn = h('button', { class: 'btn btn--block', type: 'submit' }, 'Log in');
+  const why = sessionStorage.getItem('sb_bye');
+  sessionStorage.removeItem('sb_bye');
   authCard('Welcome back', 'Log in to manage enquiries, clients and invoices.',
+    why ? h('div', { class: 'notice' }, why) : null,
     h('form', {
       class: 'stack',
       onsubmit: async (e) => {
         e.preventDefault();
         err.textContent = '';
-        btn.disabled = true;
+        btn.disabled = true; btn.textContent = 'Logging in…';
         try {
-          await api('login', { method: 'POST', body: { email: email.value, password: password.value } });
-          rememberMe(await api('me'));
+          const r = await api('login', { method: 'POST', body: { email: email.value, password: password.input.value } });
+          rememberMe({ email: r.email });
+          password.input.value = '';
           warm();
           location.hash = '#/';
-        } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
+        } catch (x) { err.textContent = x.message; password.input.select(); } finally { btn.disabled = false; btn.textContent = 'Log in'; }
       },
     }, err, h('label', {}, 'Email', email),
-      h('label', {}, h('span', { class: 'row' }, 'Password', h('a', { href: '#/forgot', class: 'small' }, 'Forgot password?')), password), btn));
+      h('div', { class: 'field' }, h('span', { class: 'row' }, h('label', { for: 'pw-login' }, 'Password'), h('a', { href: '#/forgot', class: 'small' }, 'Forgot password?')), password), btn));
+  password.input.id = 'pw-login';
   email.focus();
 }
 
+// Step 1: ask for the email. Step 2 (resetPage): the 7-digit code from the email + the new password.
 function forgotPage() {
   const err = errorBox();
-  const email = h('input', { type: 'email', autocomplete: 'username', required: true });
-  const btn = h('button', { class: 'btn btn--block', type: 'submit' }, 'Send reset link');
-  const form = h('form', {
-    class: 'stack',
-    onsubmit: async (e) => {
-      e.preventDefault();
-      err.textContent = '';
-      btn.disabled = true;
-      try {
-        await api('forgot', { method: 'POST', body: { email: email.value } });
-        form.replaceWith(h('div', { class: 'notice' }, h('b', {}, 'Check your inbox. '), `If ${email.value} is the admin email, a reset link is on its way. It works once and expires in 30 minutes.`));
-      } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
-    },
-  }, err, h('label', {}, 'Admin email', email), btn, h('a', { href: '#/login', class: 'small center' }, 'Back to login'));
-  authCard('Reset your password', 'Enter your admin email and you’ll get a link to choose a new password.', form);
-  email.focus();
-}
-
-function resetPage(token) {
-  const err = errorBox();
-  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 12 });
-  const pw2 = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 12 });
-  const btn = h('button', { class: 'btn btn--block', type: 'submit' }, 'Save new password');
-  authCard('Choose a new password', 'At least 12 characters, with letters and a number.',
+  const email = h('input', { type: 'email', autocomplete: 'username', required: true, maxlength: 120 });
+  const btn = h('button', { class: 'btn btn--block', type: 'submit' }, 'Send code');
+  authCard('Reset your password', 'Enter your admin email. We’ll send a 7-digit code that works for 5 minutes.',
     h('form', {
       class: 'stack',
       onsubmit: async (e) => {
         e.preventDefault();
         err.textContent = '';
-        if (pw.value !== pw2.value) { err.textContent = 'The two passwords don’t match.'; return; }
-        btn.disabled = true;
+        btn.disabled = true; btn.textContent = 'Sending…';
         try {
-          await api('reset', { method: 'POST', body: { token, password: pw.value } });
-          history.replaceState(null, '', '#/login');
-          loginPage();
-          toast('Password changed. Log in with your new password.');
-        } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
+          await api('forgot', { method: 'POST', body: { email: email.value } });
+          sessionStorage.setItem('sb_reset', JSON.stringify({ email: email.value.trim().toLowerCase(), at: Date.now() }));
+          location.hash = '#/reset';
+        } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; btn.textContent = 'Send code'; }
       },
-    }, err, h('label', {}, 'New password', pw), h('label', {}, 'Type it again', pw2), btn));
-  pw.focus();
+    }, err, h('label', {}, 'Admin email', email), btn, h('a', { href: '#/login', class: 'small center' }, 'Back to login')));
+  email.focus();
 }
+
+function resetPage() {
+  let saved = null;
+  try { saved = JSON.parse(sessionStorage.getItem('sb_reset') || 'null'); } catch { /* none */ }
+  if (!saved?.email) { location.hash = '#/forgot'; return; }
+  const err = errorBox();
+  // Seven single-digit boxes that behave like one field: typing moves on, Backspace moves back, paste fills all.
+  const boxes = Array.from({ length: 7 }, (_, i) => h('input', {
+    class: 'otp-box', inputmode: 'numeric', pattern: '[0-9]*', maxlength: 1, autocomplete: i ? 'off' : 'one-time-code',
+    'aria-label': `Digit ${i + 1} of 7`, required: true,
+  }));
+  const code = () => boxes.map((b) => b.value).join('');
+  const fill = (digits, from = 0) => { [...digits].slice(0, 7 - from).forEach((d, k) => { boxes[from + k].value = d; }); boxes[Math.min(6, from + digits.length)].focus(); };
+  boxes.forEach((b, i) => {
+    b.addEventListener('input', () => {
+      const d = b.value.replace(/\D/g, '');
+      if (d.length > 1) { fill(d, i); return; }
+      b.value = d;
+      if (d && i < 6) boxes[i + 1].focus();
+    });
+    b.addEventListener('keydown', (e) => {
+      if (e.key === 'Backspace' && !b.value && i) { boxes[i - 1].focus(); boxes[i - 1].value = ''; e.preventDefault(); }
+      else if (e.key === 'ArrowLeft' && i) boxes[i - 1].focus();
+      else if (e.key === 'ArrowRight' && i < 6) boxes[i + 1].focus();
+    });
+    b.addEventListener('paste', (e) => { const d = (e.clipboardData?.getData('text') || '').replace(/\D/g, ''); if (d) { e.preventDefault(); fill(d, 0); } });
+    b.addEventListener('focus', () => b.select());
+  });
+  const pw = pwField({ autocomplete: 'new-password', required: true, minlength: 12, maxlength: 200 });
+  const pw2 = pwField({ autocomplete: 'new-password', required: true, minlength: 12, maxlength: 200 });
+  const btn = h('button', { class: 'btn btn--block', type: 'submit' }, 'Save new password');
+  // Countdown so it's clear when the code stops working.
+  const left = h('p', { class: 'sub small otp-timer', 'aria-live': 'polite' });
+  const resend = h('button', { type: 'button', class: 'link small', hidden: true }, 'Send a new code');
+  const tick = () => {
+    if (!left.isConnected) return clearInterval(timer);
+    const s = Math.max(0, 300 - Math.floor((Date.now() - saved.at) / 1000));
+    left.textContent = s ? `Code expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'This code has expired.';
+    resend.hidden = Date.now() - saved.at < 60000;
+  };
+  const timer = setInterval(tick, 1000);
+  resend.addEventListener('click', async () => {
+    resend.disabled = true;
+    try {
+      await api('forgot', { method: 'POST', body: { email: saved.email } });
+      saved = { email: saved.email, at: Date.now() };
+      sessionStorage.setItem('sb_reset', JSON.stringify(saved));
+      boxes.forEach((b) => { b.value = ''; });
+      boxes[0].focus(); tick();
+      toast('A new code is on its way.');
+    } catch (x) { err.textContent = x.message; } finally { resend.disabled = false; }
+  });
+  authCard('Enter the code', `If ${saved.email} is the admin email, a 7-digit code is in its inbox. Then choose a new password (12+ characters, letters and a number).`,
+    h('form', {
+      class: 'stack',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        err.textContent = '';
+        if (!/^\d{7}$/.test(code())) { err.textContent = 'Enter all 7 digits of the code.'; boxes.find((b) => !b.value)?.focus(); return; }
+        if (pw.input.value !== pw2.input.value) { err.textContent = 'The two passwords don’t match.'; pw2.input.focus(); return; }
+        btn.disabled = true; btn.textContent = 'Saving…';
+        try {
+          await api('reset', { method: 'POST', body: { email: saved.email, code: code(), password: pw.input.value } });
+          sessionStorage.removeItem('sb_reset');
+          sessionStorage.setItem('sb_bye', 'Password changed. Log in with your new password.');
+          location.hash = '#/login';
+        } catch (x) {
+          err.textContent = x.message;
+          if (/code/i.test(x.message)) { boxes.forEach((b) => { b.value = ''; }); boxes[0].focus(); }
+        } finally { btn.disabled = false; btn.textContent = 'Save new password'; }
+      },
+    }, err,
+      h('fieldset', { class: 'otp' }, h('legend', {}, '7-digit code'), h('div', { class: 'otp-row' }, boxes), h('div', { class: 'row' }, left, resend)),
+      h('label', {}, 'New password', pw), h('label', {}, 'Type it again', pw2), btn,
+      h('a', { href: '#/forgot', class: 'small center' }, 'Use a different email')));
+  tick();
+  boxes[0].focus();
+}
+
+// ---------- 15-minute idle sign-out ----------
+// The server ends a session after 15 idle minutes; the page mirrors that so nothing stays on screen.
+// A warning shows 60 s before, with a button to stay. Activity in another tab of the panel counts too.
+const IDLE_MS = 15 * 60_000;
+let lastActive = Date.now(), idleWarn = null;
+const markActive = () => { lastActive = Date.now(); try { localStorage.setItem('sb_active', String(lastActive)); } catch { /* private mode */ } };
+['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((ev) => addEventListener(ev, () => { if (me) markActive(); }, { passive: true }));
+addEventListener('storage', (e) => { if (e.key === 'sb_active') lastActive = Number(e.newValue) || lastActive; });
+setInterval(() => {
+  if (!me) { idleWarn?.remove(); idleWarn = null; return; }
+  const left = IDLE_MS - (Date.now() - lastActive);
+  if (left <= 0) { idleWarn?.remove(); idleWarn = null; logout('You were logged out after 15 minutes without activity.'); return; }
+  if (left <= 60_000 && !idleWarn) {
+    const stay = h('button', { class: 'btn btn--sm', type: 'button' }, 'Stay logged in');
+    stay.addEventListener('click', async () => { markActive(); idleWarn?.remove(); idleWarn = null; try { await request('me', 'GET', undefined, true); } catch { /* 401 handled */ } });
+    idleWarn = h('div', { class: 'idle-warn', role: 'alertdialog', 'aria-live': 'assertive', 'aria-label': 'Session ending' }, h('span', {}, 'You’ll be logged out in a minute for safety.'), stay);
+    document.body.append(idleWarn);
+    stay.focus();
+  } else if (left > 60_000 && idleWarn) { idleWarn.remove(); idleWarn = null; }
+}, 5000);
 
 // ---------- shared bits for dashboards ----------
 const num = (n) => Number(n || 0).toLocaleString('en-IN');
@@ -429,31 +545,96 @@ const kpi = (label, value, foot, { tone, href, liveDot } = {}) =>
 const cardHead = (title, extra) => h('div', { class: 'card-head' }, h('h2', {}, title), extra || null);
 
 // ---------- dashboard ----------
+// Date helpers on IST calendar days ('YYYY-MM-DD').
+const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const dayDiff = (a, b) => Math.round((Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 864e5);
+const shortDay = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const weekDay = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' });
+const dueText = (due, today) => { const n = dayDiff(due, today); return n < 0 ? `${-n} day${n === -1 ? '' : 's'} late` : n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : `In ${n} days`; };
+const MONTH = (m) => new Date(m + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' });
+
+// Follow-ups per day: one column for everything late, then today and the next 13 days.
+function followupRows(byDay, today) {
+  const map = Object.fromEntries(byDay.map((r) => [r.due, r.n]));
+  const late = byDay.filter((r) => r.due < today).reduce((a, r) => a + r.n, 0);
+  const rows = [{ k: 'Late', sub: '', n: late, tone: 'over', tip: 'Late (past due date)' }];
+  for (let i = 0; i < 14; i++) {
+    const d = addDays(today, i);
+    rows.push({ k: i ? weekDay(d) : 'Today', sub: shortDay(d), n: map[d] || 0, tone: i === 0 ? 'today' : i < 7 ? 'soon' : 'later', wide: i >= 7, tip: `${i ? weekDay(d) + ' ' : 'Today, '}${shortDay(d)}` });
+  }
+  const after = byDay.filter((r) => r.due > addDays(today, 13)).reduce((a, r) => a + r.n, 0);
+  return { rows, late, after };
+}
+
 async function dashboardPage() {
   const d = await api('dashboard');
   if (d.email && !me) rememberMe({ email: d.email });
   newCount = d.leads.new || 0;
-  const t = d.traffic;
+  const t = d.traffic, f = d.followups, today = f.today;
   const visitors30 = t.series.reduce((a, r) => a + r.visitors, 0);
   const leads30 = t.series.reduce((a, r) => a + r.leads, 0);
+  const { rows: fRows, late, after } = followupRows(f.byDay, today);
+  const dueToday = f.byDay.filter((r) => r.due === today).reduce((a, r) => a + r.n, 0);
+  const open = (d.pipeline.new || 0) + (d.pipeline.contacted || 0) + (d.pipeline.quoted || 0);
+  const won = d.pipeline.won || 0, lost = d.pipeline.lost || 0;
+  const winRate = won + lost ? Math.round((won / (won + lost)) * 100) : null;
+  const resp = d.response?.n ? d.response.h : null;
+  const respText = resp == null ? '—' : resp < 1 ? `${Math.max(1, Math.round(resp * 60))} min` : resp < 48 ? `${resp.toFixed(1)} h` : `${Math.round(resp / 24)} days`;
   const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Asia/Kolkata' }).format(new Date()));
   const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const AGE = ['Under 2 days', '2–3 days', '4–7 days', '1–2 weeks', 'Over 2 weeks'];
+  const ageRows = AGE.map((k, i) => ({ k, sub: '', n: d.ageing.find((a) => a.b === i)?.n || 0, tone: i < 2 ? 'soon' : i < 3 ? 'today' : 'over', tip: `Waiting ${k.toLowerCase()}` }));
+  const LATE = ['Not due yet', '1–30 days late', '31–60 days late', 'Over 60 days late'];
+  const recv = LATE.map((k, i) => ({ k, ...(d.receivables.find((r) => r.b === i) || { n: 0, p: 0 }) }));
+  const recvTotal = recv.reduce((a, r) => a + (r.p || 0), 0);
+
+  // Today's to-do: late first, then due today, then the next few.
+  const todo = d.followups.next.length
+    ? h('ol', { class: 'todo' }, d.followups.next.map((l) => {
+      const n = dayDiff(l.due, today);
+      return h('li', { class: n < 0 ? 'is-late' : n === 0 ? 'is-today' : '' }, h('a', { href: `#/leads/${l.id}` },
+        h('span', { class: 'todo-when' }, dueText(l.due, today)),
+        h('span', { class: 'grow' }, h('b', {}, l.name), h('small', {}, `${NEED[l.need] || 'Enquiry'} · ${cap(l.status)}${l.planned ? '' : ' · first reply'}`)),
+        icon('arrow')));
+    }))
+    : h('p', { class: 'empty small' }, 'Nothing waiting. New enquiries land here with a reply due the next day.');
+
   shell(greet, new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' }), [h('a', { class: 'btn btn--ghost', href: '#/analytics' }, 'Full analytics')],
     !d.mail ? h('div', { class: 'alert' }, h('b', {}, 'Emails are off. '), 'Add ZEPTOMAIL_TOKEN and MAIL_FROM in Cloudflare → sunilbishnoi → Settings → Variables, then redeploy. ', h('a', { href: '#/settings' }, 'Test email')) : null,
+    late ? h('a', { class: 'alert alert--late', href: '#/leads?due=late' }, h('b', {}, `${late} follow-up${late === 1 ? ' is' : 's are'} late. `), 'Open the list and reply to these first.') : null,
     h('div', { class: 'kpis' },
-      kpi('On the site now', num(t.live), t.live ? 'Updated just now' : 'Nobody right now', { liveDot: t.live > 0, href: '#/analytics' }),
-      kpi('Visitors today', num(t.today.visitors), `${num(t.today.views)} page views`, { href: '#/analytics?days=7' }),
-      kpi('New enquiries', num(d.leads.new), `${num(d.leads.open)} in progress`, { tone: d.leads.new ? 'hot' : null, href: '#/leads?status=new' }),
+      kpi('Due today', num(dueToday), late ? `${num(late)} late` : 'Nothing late', { tone: late ? 'warn' : dueToday ? 'hot' : null, href: '#/leads?due=today' }),
+      kpi('Open enquiries', num(open), `${num(d.leads.new)} new · last 90 days`, { tone: d.leads.new ? 'hot' : null, href: '#/leads' }),
+      kpi('Win rate', winRate == null ? '—' : `${winRate}%`, `${num(won)} won · ${num(lost)} lost`, { href: '#/leads?status=won' }),
+      kpi('First reply', respText, resp == null ? 'No replies tracked yet' : 'Average time to first status change'),
       kpi('Monthly income', rupees(d.clients.mrr_paise), `${num(d.clients.live)} live · ${num(d.clients.in_progress)} in progress`, { href: '#/clients' }),
       kpi('Unpaid', rupees(d.money.unpaid_paise), d.overdue.n ? `${d.overdue.n} overdue · ${rupees(d.overdue.paise)}` : `${rupees(d.money.paid_month_paise)} received this month`, { tone: d.overdue.n ? 'warn' : null, href: d.overdue.n ? '#/invoices?status=overdue' : '#/invoices' })),
     h('div', { class: 'grid-dash' },
+      h('section', { class: 'card span-2' },
+        cardHead('Follow-ups by day', h('span', { class: 'sub small' }, after ? `${num(after)} more after two weeks` : 'Next 14 days, IST')),
+        toneColumns(fRows, { unit: 'follow-ups', empty: 'No follow-ups due. Set a date on an enquiry to plan the next call.' }),
+        h('ul', { class: 'key', 'aria-hidden': 'true' }, [['over', 'Late'], ['today', 'Today'], ['soon', 'This week'], ['later', 'Next week']].map(([c, k]) => h('li', {}, h('i', { class: `tc-${c}` }), k)))),
+      h('section', { class: 'card' }, cardHead('To do next', h('a', { href: '#/leads?due=open', class: 'small' }, 'All open')), todo),
+      h('section', { class: 'card' }, cardHead('Pipeline · 90 days', h('a', { href: '#/leads', class: 'small' }, 'Enquiries')),
+        donut(LEAD_STATUS.map((st) => ({ k: st, n: d.pipeline[st] || 0 })).filter((x) => x.n), { label: cap, centre: 'enquiries' })),
+      h('section', { class: 'card' }, cardHead('How long open enquiries have waited'),
+        toneColumns(ageRows, { unit: 'enquiries', empty: 'No open enquiries.' })),
+      h('section', { class: 'card' }, cardHead('What people ask for · 90 days'),
+        donut(d.needs.map((x) => ({ k: x.need, n: x.n })), { label: (k) => NEED[k] || k, centre: 'enquiries' })),
+      h('section', { class: 'card span-2' },
+        cardHead('Billed and received · 6 months', h('a', { href: '#/invoices', class: 'small' }, 'Invoices')),
+        groupedColumns(d.revenue.map((r) => ({ k: MONTH(r.m), tip: new Date(r.m + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }), billed: r.billed, paid: r.paid })),
+          [{ key: 'billed', label: 'Billed' }, { key: 'paid', label: 'Received' }], { format: rupees, empty: 'Invoices will show here once you bill a client.' })),
+      h('section', { class: 'card' }, cardHead('Unpaid by lateness', h('span', { class: 'sub small' }, rupees(recvTotal))),
+        recvTotal ? h('ul', { class: 'aging' }, recv.map((r, i) => {
+          const bar = h('span', { class: `aging-bar aging-${i}` }); bar.style.width = `${recvTotal ? Math.max(r.p ? 2 : 0, (r.p / recvTotal) * 100) : 0}%`;
+          return h('li', {}, h('span', { class: 'aging-k' }, r.k, h('small', {}, `${num(r.n)} invoice${r.n === 1 ? '' : 's'}`)), h('span', { class: 'aging-track' }, bar), h('b', {}, rupees(r.p)));
+        })) : h('p', { class: 'empty small' }, 'Nothing unpaid.')),
       h('section', { class: 'card span-2' },
         cardHead('Visitors · last 30 days', h('span', { class: 'sub small' }, `${num(visitors30)} visitors · ${num(leads30)} enquiries · ${visitors30 ? ((leads30 / visitors30) * 100).toFixed(1) : '0'}% became enquiries`)),
         areaChart(t.series, 'visitors', 'Visitors'),
         h('h3', { class: 'mini' }, 'Enquiries per day'),
         barChart(t.series, 'leads', 'Enquiries')),
-      h('section', { class: 'card' }, cardHead('Most viewed pages', h('a', { href: '#/analytics', class: 'small' }, 'More')),
-        barList(t.pages.map((p) => ({ k: p.path, views: p.views, visitors: p.views })), { label: pageName, value: 'views', empty: 'Visits will show here once people open the website.' })),
       h('section', { class: 'card' },
         cardHead('Latest enquiries', h('a', { href: '#/leads', class: 'small' }, 'See all')),
         d.recent.length
@@ -461,14 +642,7 @@ async function dashboardPage() {
             h('span', { class: 'avatar', 'aria-hidden': 'true' }, l.name[0].toUpperCase()),
             h('span', { class: 'grow' }, h('b', {}, l.name), h('small', {}, `${NEED[l.need]} · ${ago(l.created_at)}`)),
             badge(l.status)))))
-          : h('p', { class: 'empty' }, 'No enquiries yet. They’ll appear here the moment someone fills the form.')),
-      h('section', { class: 'card' },
-        cardHead('Waiting for payment', h('a', { href: '#/invoices?status=sent', class: 'small' }, 'All')),
-        d.due.length
-          ? h('ul', { class: 'list' }, d.due.map((i) => h('li', {}, h('a', { href: `#/clients/${i.client_id}` },
-            h('span', { class: 'grow' }, h('b', {}, i.client_name), h('small', {}, `${i.number} · due ${when(i.due_date)}`)),
-            h('b', { class: i.due_date < today() ? 'neg' : '' }, rupees(i.amount_paise))))))
-          : h('p', { class: 'empty' }, 'Nothing unpaid.'))));
+          : h('p', { class: 'empty' }, 'No enquiries yet. They’ll appear here the moment someone fills the form.'))));
 }
 
 // ---------- analytics ----------
@@ -568,31 +742,75 @@ function filterBar(param, options, current, base, counts = {}) {
 // ---------- enquiries ----------
 async function leadsPage(params) {
   const status = params.get('status') || '';
+  const due = params.get('due') || '';
   const q = params.get('q') || '';
-  const qs = new URLSearchParams({ ...(status && { status }), ...(q && { q }) });
-  const { leads, counts } = await api('leads?' + qs);
+  const qs = new URLSearchParams({ ...(status && { status }), ...(due && { due }), ...(q && { q }) });
+  const { leads, counts, today } = await api('leads?' + qs);
   newCount = counts.new || 0;
   const search = h('input', { class: 'search', type: 'search', placeholder: 'Search name, phone, city…', value: q, 'aria-label': 'Search enquiries' });
-  const go = () => (location.hash = `#/leads?${new URLSearchParams({ ...(status && { status }), ...(search.value && { q: search.value }) })}`);
+  const go = () => (location.hash = `#/leads?${new URLSearchParams({ ...(status && { status }), ...(due && { due }), ...(search.value && { q: search.value }) })}`);
   search.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const DUE_F = [['open', 'All open'], ['today', 'Due today'], ['late', 'Late']];
+  const nextCell = (l) => {
+    if (!l.due) return h('span', { class: 'sub' }, '—');
+    const n = dayDiff(l.due, today);
+    return h('span', { class: `due-chip ${n < 0 ? 'due-late' : n === 0 ? 'due-today' : ''}` }, dueText(l.due, today), h('small', {}, l.follow_up_on ? 'Follow-up' : 'First reply'));
+  };
   shell('Enquiries', `${total} total · ${counts.new || 0} new`, [search, h('a', { class: 'btn btn--ghost', href: '/api/admin/leads.csv' }, 'Export CSV')],
     h('div', { class: 'stack' },
-      filterBar('status', LEAD_STATUS.map((s) => [s, cap(s)]), status, '#/leads', counts),
+      h('div', { class: 'filters' },
+        filterBar('status', LEAD_STATUS.map((s) => [s, cap(s)]), status, '#/leads', counts),
+        h('div', { class: 'seg', role: 'group', 'aria-label': 'By next step' }, DUE_F.map(([k, label]) => h('button', {
+          type: 'button', 'aria-pressed': String(due === k),
+          onclick: () => (location.hash = `#/leads?${new URLSearchParams({ ...(due === k ? {} : { due: k }), ...(q && { q }) })}`),
+        }, label)))),
       leads.length
-        ? table(['Name', 'Phone', 'Needs', 'Option', 'Status', 'Email', 'Received'], leads.map((l) => ({
+        ? table(['Name', 'Phone', 'Needs', 'Next step', 'Status', 'Email', 'Received'], leads.map((l) => ({
           href: `#/leads/${l.id}`,
-          cells: [h('span', { class: 'cell-main' }, h('b', {}, l.name), h('small', {}, [l.business, l.city].filter(Boolean).join(' · ') || l.ref)), l.phone, NEED[l.need], PLAN[l.plan], badge(l.status), badge(l.mail_status, MAIL[l.mail_status]), ago(l.created_at)],
+          cells: [h('span', { class: 'cell-main' }, h('b', {}, l.name), h('small', {}, [l.business, l.city].filter(Boolean).join(' · ') || l.ref)), l.phone, NEED[l.need], nextCell(l), badge(l.status), badge(l.mail_status, MAIL[l.mail_status]), ago(l.created_at)],
         })))
-        : h('div', { class: 'card empty' }, q || status ? 'No enquiries match.' : 'No enquiries yet.')));
+        : h('div', { class: 'card empty' }, due === 'late' ? 'Nothing late. Nice.' : due === 'today' ? 'Nothing due today.' : q || status || due ? 'No enquiries match.' : 'No enquiries yet.')));
 }
 
 async function leadPage(id) {
   const { lead: l, notes } = await api(`leads/${id}`);
   const digits = l.phone.replace(/\D/g, '').replace(/^0+/, '');
   const wa = 'https://wa.me/' + (digits.length === 10 ? '91' + digits : digits) + '?text=' + encodeURIComponent(`Hi ${l.name.split(' ')[0]}, this is Sunil — thanks for your website enquiry.`);
-  const setStatus = async (s) => { try { await api(`leads/${id}`, { method: 'PATCH', body: { status: s } }); toast(`Marked as ${s}`); leadPage(id); } catch (x) { toast(x.message, true); } };
+  // Optimistic: the pressed button moves at once; if the server refuses, it moves back.
+  const setStatus = async (st, btns) => {
+    if (st === l.status) return;
+    const prev = l.status;
+    const paint = (v) => btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.s === v)));
+    paint(st); l.status = st;
+    try {
+      await api(`leads/${id}`, { method: 'PATCH', body: { status: st } });
+      patchCache(`leads/${id}`, (v) => { v.lead.status = st; if (st === 'won' || st === 'lost') v.lead.follow_up_on = null; return v; });
+      if (st === 'won' || st === 'lost') { l.follow_up_on = null; fuInput.value = ''; }
+      paintFu();
+      toast(`Marked as ${st}`);
+    } catch (x) { paint(prev); l.status = prev; toast(x.message, true); }
+  };
   const note = h('textarea', { maxlength: 2000, placeholder: 'Call notes, quote sent, next step…', 'aria-label': 'New note' });
+  const noteItem = (n, saving = false) => h('li', { class: saving ? 'is-saving' : '' }, h('small', {}, `${saving ? 'Saving…' : when(n.created_at)} · ${n.author || 'admin'}`), n.body);
+  const noteList = h('ul', { class: 'notes' }, notes.map((n) => noteItem(n)));
+  const emptyNotes = h('p', { class: 'empty small' }, 'No notes yet.');
+  // Follow-up date (IST). Quick picks cover the usual cases; the date field covers the rest.
+  const todayIST = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  const fuInput = h('input', { type: 'date', min: todayIST, value: l.follow_up_on || '', 'aria-label': 'Follow-up date' });
+  const fuText = h('p', { class: 'sub small', 'aria-live': 'polite' });
+  const paintFu = () => { fuText.textContent = l.follow_up_on ? `Next follow-up: ${shortDay(l.follow_up_on)} (${dueText(l.follow_up_on, todayIST).toLowerCase()})` : ['won', 'lost'].includes(l.status) ? 'Closed, no follow-up needed.' : 'No date set: a first reply is due the day after the enquiry came in.'; };
+  const setFu = async (v) => {
+    const prev = l.follow_up_on;
+    l.follow_up_on = v || null; fuInput.value = v || ''; paintFu();
+    try {
+      await api(`leads/${id}`, { method: 'PATCH', body: { follow_up_on: v || null } });
+      patchCache(`leads/${id}`, (x) => { x.lead.follow_up_on = v || null; return x; });
+      toast(v ? `Follow-up set for ${shortDay(v)}` : 'Follow-up cleared');
+    } catch (x) { l.follow_up_on = prev; fuInput.value = prev || ''; paintFu(); toast(x.message, true); }
+  };
+  fuInput.addEventListener('change', () => setFu(fuInput.value));
+  paintFu();
   const dl = (pairs) => h('dl', { class: 'dl' }, pairs.filter(([, v]) => v).map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
   const resendBtn = h('button', { class: 'btn btn--ghost btn--sm', type: 'button' }, 'Try sending again');
   resendBtn.addEventListener('click', () => busy(resendBtn, async () => { await api(`leads/${id}/resend`, { method: 'POST' }); toast('Email sent'); leadPage(id); }));
@@ -610,12 +828,29 @@ async function leadPage(id) {
         h('section', { class: 'card' }, h('h2', {}, 'Details'),
           dl([['Phone', l.phone], ['Email', l.email], ['Business', l.business], ['City', l.city], ['Needs', NEED[l.need]], ['Option', PLAN[l.plan]], ['Message', l.message], ['Country', l.country]])),
         h('section', { class: 'card' }, h('h2', {}, 'Notes'),
-          h('form', { class: 'stack', onsubmit: async (e) => { e.preventDefault(); if (!note.value.trim()) return; try { await api(`leads/${id}/notes`, { method: 'POST', body: { body: note.value } }); toast('Note added'); leadPage(id); } catch (x) { toast(x.message, true); } } },
+          h('form', { class: 'stack', onsubmit: async (e) => {
+            e.preventDefault();
+            const text = note.value.trim(); if (!text) return;
+            // Show the note straight away, marked as saving; swap in the saved copy when the server answers.
+            const li = noteItem({ created_at: null, author: me?.email, body: text }, true);
+            noteList.prepend(li); emptyNotes.remove(); note.value = '';
+            try {
+              const r = await api(`leads/${id}/notes`, { method: 'POST', body: { body: text } });
+              li.replaceWith(noteItem(r.note));
+              patchCache(`leads/${id}`, (v) => { v.notes.unshift(r.note); return v; });
+            } catch (x) { li.remove(); note.value = text; toast(x.message, true); }
+          } },
             note, h('div', {}, h('button', { class: 'btn btn--sm', type: 'submit' }, 'Add note'))),
-          notes.length ? h('ul', { class: 'notes' }, notes.map((n) => h('li', {}, h('small', {}, `${when(n.created_at)} · ${n.author || 'admin'}`), n.body))) : h('p', { class: 'empty small' }, 'No notes yet.'))),
+          noteList, notes.length ? null : emptyNotes)),
       h('div', { class: 'stack' },
         h('section', { class: 'card' }, h('h2', {}, 'Status'),
-          h('div', { class: 'pipeline', role: 'group', 'aria-label': 'Status' }, LEAD_STATUS.map((s) => h('button', { type: 'button', class: `p-${s}`, 'aria-pressed': String(l.status === s), onclick: () => setStatus(s) }, cap(s))))),
+          (() => { const btns = LEAD_STATUS.map((st) => h('button', { type: 'button', class: `p-${st}`, 'data-s': st, 'aria-pressed': String(l.status === st) }, cap(st)));
+            btns.forEach((b) => b.addEventListener('click', () => setStatus(b.dataset.s, btns)));
+            return h('div', { class: 'pipeline', role: 'group', 'aria-label': 'Status' }, btns); })()),
+        h('section', { class: 'card' }, h('h2', {}, 'Follow-up'), fuText,
+          h('div', { class: 'quick' }, [['Tomorrow', 1], ['In 3 days', 3], ['Next week', 7]].map(([k, n]) => h('button', { type: 'button', class: 'btn btn--ghost btn--sm', onclick: () => setFu(addDays(todayIST, n)) }, k)),
+            h('button', { type: 'button', class: 'btn btn--ghost btn--sm', onclick: () => setFu(null) }, 'Clear')),
+          h('label', {}, 'Or pick a date', fuInput)),
         h('section', { class: 'card' }, h('h2', {}, 'Emails'),
           h('p', {}, badge(l.mail_status, MAIL[l.mail_status])),
           l.mail_error ? h('p', { class: 'mail-err' }, l.mail_error) : null,
@@ -1072,7 +1307,7 @@ async function route(quiet = false) {
   try {
     if (parts[0] === 'login') return loginPage();
     if (parts[0] === 'forgot') return forgotPage();
-    if (parts[0] === 'reset') return resetPage(parts[1] || '');
+    if (parts[0] === 'reset') return resetPage();
     if (!me) {
       // Fresh tab: ask "who am I?" and start loading the page's data at the same time.
       const pre = PREFETCH['#/' + (parts[0] || '')];

@@ -175,3 +175,86 @@ export function columns(items) {
       return el('div', { class: 'cc', title: `${i.k}: ${fmt(i.n)} page views` }, el('b', {}, `${Math.round((i.n / total) * 100)}%`), el('div', { class: 'cc-track' }, bar), el('small', {}, i.k));
     }));
 }
+
+// ---------- Recharts-style blocks for the redesigned dashboard ----------
+// Shared floating tooltip for bar groups: follows the hovered/focused column.
+function colTip(wrap) {
+  const tip = el('div', { class: 'ch-tip', role: 'status' });
+  wrap.append(tip);
+  return (col, lines) => {
+    if (!col) { wrap.classList.remove('ch-on'); return; }
+    tip.replaceChildren(...lines.map(([k, v], i) => (i ? el('span', {}, `${k}: `, el('b', {}, v)) : el('b', {}, k))));
+    const x = ((col.offsetLeft + col.offsetWidth / 2) / wrap.offsetWidth) * 100;
+    tip.style.left = `${Math.min(Math.max(x, 14), 86)}%`;
+    wrap.classList.add('ch-on');
+  };
+}
+function bindCol(col, show, lines) {
+  col.tabIndex = 0;
+  const on = () => show(col, lines);
+  col.addEventListener('pointerenter', on); col.addEventListener('focus', on);
+  col.addEventListener('pointerleave', () => show(null)); col.addEventListener('blur', () => show(null));
+}
+
+// Columns with a state per column (overdue / today / upcoming). `rows` = [{k, sub, n, tone, tip}].
+// State is shown by colour AND by the label under the bar, never by colour alone.
+export function toneColumns(rows, { unit = 'enquiries', empty = 'Nothing due.' } = {}) {
+  const total = rows.reduce((a, r) => a + r.n, 0);
+  if (!total) return el('p', { class: 'empty small' }, empty);
+  const max = niceMax(Math.max(1, ...rows.map((r) => r.n)));
+  const wrap = el('div', { class: 'tc', role: 'img', 'aria-label': rows.filter((r) => r.n).map((r) => `${r.tip || r.k}: ${r.n} ${unit}`).join(', ') });
+  const show = colTip(wrap);
+  const plot = el('div', { class: 'tc-plot' }, el('i', { class: 'tc-grid tc-grid--h' }), el('i', { class: 'tc-grid' }));
+  for (const r of rows) {
+    const bar = el('span', { class: `tc-bar tc-${r.tone}` });
+    bar.style.height = r.n ? `${Math.max(4, (r.n / max) * 100)}%` : '0';
+    const col = el('div', { class: `tc-col${r.wide ? ' tc-wide' : ''}` }, r.n ? el('b', { class: 'tc-n' }, fmt(r.n)) : null, bar);
+    bindCol(col, show, [[r.tip || r.k], [unit[0].toUpperCase() + unit.slice(1), fmt(r.n)]]);
+    plot.append(col);
+  }
+  wrap.append(plot, el('div', { class: 'tc-x', 'aria-hidden': 'true' }, rows.map((r) => el('span', { class: [r.n && (r.tone === 'over' || r.tone === 'today') ? 'tc-x--' + r.tone : '', r.wide ? 'tc-wide' : ''].join(' ').trim() || null }, r.k, r.sub ? el('small', {}, r.sub) : null))));
+  return wrap;
+}
+
+// Grouped columns with a legend (e.g. billed vs received per month). `series` = [{key, label}] in fixed colour order.
+export function groupedColumns(rows, series, { format = fmt, empty = 'No data yet.' } = {}) {
+  if (!rows.some((r) => series.some((s) => r[s.key]))) return el('p', { class: 'empty small' }, empty);
+  const max = niceMax(Math.max(1, ...rows.flatMap((r) => series.map((s) => r[s.key]))));
+  const wrap = el('div', { class: 'tc tc--grouped', role: 'img', 'aria-label': rows.map((r) => `${r.k}: ${series.map((s) => `${s.label} ${format(r[s.key])}`).join(', ')}`).join('; ') });
+  const show = colTip(wrap);
+  const plot = el('div', { class: 'tc-plot' }, el('i', { class: 'tc-grid tc-grid--h' }), el('i', { class: 'tc-grid' }));
+  for (const r of rows) {
+    const col = el('div', { class: 'tc-col tc-col--group' }, series.map((s, i) => {
+      const b = el('span', { class: 'tc-bar' });
+      b.style.height = r[s.key] ? `${Math.max(3, (r[s.key] / max) * 100)}%` : '0';
+      b.style.background = PALETTE[i];
+      return b;
+    }));
+    bindCol(col, show, [[r.tip || r.k], ...series.map((s) => [s.label, format(r[s.key])])]);
+    plot.append(col);
+  }
+  const legend = el('ul', { class: 'legend-list legend-list--row' }, series.map((s, i) => { const d = el('i', { 'aria-hidden': 'true' }); d.style.background = PALETTE[i]; return el('li', {}, d, s.label, el('b', {}, format(rows.reduce((a, r) => a + r[s.key], 0)))); }));
+  wrap.append(plot, el('div', { class: 'tc-x', 'aria-hidden': 'true' }, rows.map((r) => el('span', {}, r.k))), legend);
+  return wrap;
+}
+
+// Donut with a centred total and a legend carrying names, counts and shares. Max 3 named slices + "Other".
+export function donut(items, { label = (k) => k, centre = 'total' } = {}) {
+  const total = items.reduce((a, i) => a + i.n, 0);
+  if (!total) return el('p', { class: 'empty small' }, 'No data yet.');
+  let rows = [...items].sort((a, b) => b.n - a.n);
+  if (rows.length > 4) rows = [...rows.slice(0, 3), { k: '__other', n: rows.slice(3).reduce((a, i) => a + i.n, 0) }];
+  const COLORS = [...PALETTE, '#9a9488'];
+  const R = 15.915, s = svg('svg', { viewBox: '0 0 42 42', class: 'dn-svg', 'aria-hidden': 'true' });
+  s.append(svg('circle', { cx: 21, cy: 21, r: R, fill: 'none', class: 'dn-track', 'stroke-width': 5 }));
+  let off = 25;
+  rows.forEach((r, i) => {
+    const pct = (r.n / total) * 100, gap = rows.length > 1 ? 0.8 : 0;
+    s.append(svg('circle', { cx: 21, cy: 21, r: R, fill: 'none', stroke: COLORS[i], 'stroke-width': 5, 'stroke-dasharray': `${Math.max(0.1, pct - gap)} ${100 - pct + gap}`, 'stroke-dashoffset': off }));
+    off -= pct;
+  });
+  const name = (k) => (k === '__other' ? 'Other' : label(k));
+  return el('div', { class: 'dn', role: 'img', 'aria-label': rows.map((r) => `${name(r.k)} ${Math.round((r.n / total) * 100)}%`).join(', ') },
+    el('div', { class: 'dn-ring' }, s, el('div', { class: 'dn-c' }, el('b', {}, fmt(total)), el('small', {}, centre))),
+    el('ul', { class: 'legend-list' }, rows.map((r, i) => { const d = el('i', { 'aria-hidden': 'true' }); d.style.background = COLORS[i]; return el('li', {}, d, name(r.k), el('b', {}, `${Math.round((r.n / total) * 100)}%`), el('small', {}, fmt(r.n))); })));
+}

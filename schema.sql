@@ -24,8 +24,10 @@ CREATE TABLE IF NOT EXISTS leads (
   mail_status  TEXT    NOT NULL DEFAULT 'pending' CHECK (mail_status IN ('pending','skipped','alert-sent','both-sent','failed')),
   mail_error   TEXT    CHECK (mail_error IS NULL OR length(mail_error) <= 500),
   client_id    INTEGER REFERENCES clients(id) ON DELETE SET NULL,
-  terms_version TEXT CHECK (terms_version IS NULL OR length(terms_version) <= 10)
+  terms_version TEXT CHECK (terms_version IS NULL OR length(terms_version) <= 10),
+  follow_up_on TEXT CHECK (follow_up_on IS NULL OR follow_up_on GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')
 ) STRICT;
+CREATE INDEX IF NOT EXISTS idx_leads_followup ON leads (status, follow_up_on);
 CREATE INDEX IF NOT EXISTS idx_leads_ip_time     ON leads (ip_hash, created_at);
 CREATE INDEX IF NOT EXISTS idx_leads_phone_time  ON leads (phone_digits, created_at);
 CREATE INDEX IF NOT EXISTS idx_leads_status_time ON leads (status, created_at);
