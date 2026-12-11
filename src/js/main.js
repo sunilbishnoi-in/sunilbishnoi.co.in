@@ -139,7 +139,7 @@ if (form) {
 const dock = document.getElementById('dock');
 const hero = document.querySelector('.hero');
 const contact = document.getElementById('contact');
-if (dock && hero && contact && 'IntersectionObserver' in window) {
+if (dock && hero && 'IntersectionObserver' in window) {
   let pastHero = false;
   let nearForm = false;
   const update = () => {
@@ -149,7 +149,9 @@ if (dock && hero && contact && 'IntersectionObserver' in window) {
     dock.querySelector('a').tabIndex = show ? 0 : -1;
   };
   new IntersectionObserver(([e]) => { pastHero = !e.isIntersecting; update(); }).observe(hero);
-  new IntersectionObserver(([e]) => { nearForm = e.isIntersecting; update(); }, { rootMargin: '0px 0px -10% 0px' }).observe(contact);
+  // Pages without the form hide the bar at the footer instead.
+  const end = contact || document.querySelector('.band') || document.querySelector('.foot');
+  if (end) new IntersectionObserver(([e]) => { nearForm = e.isIntersecting; update(); }, { rootMargin: '0px 0px -10% 0px' }).observe(end);
 }
 
 // ---------- 3D depth ----------

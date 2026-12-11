@@ -6,12 +6,12 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "dev": "node scripts/build.mjs && wrangler pages dev public --ip 127.0.0.1 --port 8799",
+    "build": "node scripts/build.mjs && node scripts/industries.mjs",
+    "dev": "node scripts/build.mjs && node scripts/industries.mjs && wrangler pages dev public --ip 127.0.0.1 --port 8799",
     "db:schema": "wrangler d1 execute sb-leads --remote --file=schema.sql",
     "db:local": "wrangler d1 execute sb-leads --local --file=schema.sql",
     "admin:create": "node scripts/create-admin.mjs",
-    "deploy": "node scripts/build.mjs && wrangler pages deploy public --project-name sunilbishnoi --branch main"
+    "deploy": "node scripts/build.mjs && node scripts/industries.mjs && wrangler pages deploy public --project-name sunilbishnoi --branch main"
   },
   "devDependencies": {
     "@fontsource-variable/instrument-sans": "^5.3.1",

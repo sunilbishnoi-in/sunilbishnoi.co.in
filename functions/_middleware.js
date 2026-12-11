@@ -5,7 +5,7 @@ import { cachedSettings, DEFAULTS, rupees } from '../lib/settings.js';
 import { currentUser } from '../lib/auth.js';
 import { maintenancePage } from '../lib/maintenance.js';
 
-const HTML_PATHS = /^\/(index\.html)?$|^\/(privacy|terms|business-software)\/?(index\.html)?$/;
+const HTML_PATHS = /^\/(index\.html)?$|^\/(privacy|terms|business-software|industries(\/[a-z-]+)?)\/?(index\.html)?$/;
 
 export async function onRequest(ctx) {
   const { request, env, next } = ctx;

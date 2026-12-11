@@ -14,6 +14,40 @@ Sunil Bishnoi is an independent web and software developer based in Rajasthan, I
 - Built around how the business already works; quoted as a fixed price after a free call.
 - Details: https://sunilbishnoi.co.in/business-software/
 
+## Industries
+Websites, software and WhatsApp automation for 23 kinds of business. A one-page website for any of them starts at ₹4,999; WhatsApp automation usually starts from ₹7,999 and custom software from ₹24,999.
+- All industries: https://sunilbishnoi.co.in/industries/
+### Health
+- Clinics and doctors: Let patients find you, book a time and get reminders without calling twice. Usually the Business package. https://sunilbishnoi.co.in/industries/clinics/
+- Dental clinics: Show your treatments, and keep the chair full with six-month recalls. Usually the Business package. https://sunilbishnoi.co.in/industries/dental/
+- Diagnostic labs: Let people book tests, arrange home collection and get reports on their phone. Usually the Advanced package. https://sunilbishnoi.co.in/industries/labs/
+- Pharmacies and medical stores: Take orders on WhatsApp and keep stock and expiry dates under control. Usually the Starter package. https://sunilbishnoi.co.in/industries/pharmacy/
+### Food and retail
+- Restaurants and cafes: Your menu, table bookings and direct orders, with no commission on each order. Usually the Business package. https://sunilbishnoi.co.in/industries/restaurants/
+- Shops and showrooms: Show your products online, so people walk in already knowing what they want. Usually the Business package. https://sunilbishnoi.co.in/industries/retail/
+- Online stores and brands: A store of your own with payments, shipping and tracking, not only marketplaces. Usually the Advanced package. https://sunilbishnoi.co.in/industries/ecommerce/
+### Education
+- Coaching institutes: Fill batches with demo-class enquiries, and keep parents updated without a call. Usually the Business package. https://sunilbishnoi.co.in/industries/coaching/
+- Schools: A trustworthy school website with admissions, notices and a parent portal. Usually the Advanced package. https://sunilbishnoi.co.in/industries/schools/
+### Services
+- Salons, spas and beauty: Online booking, a clear service menu and reminders that bring clients back. Usually the Business package. https://sunilbishnoi.co.in/industries/salons/
+- Gyms and fitness studios: Membership plans online, renewals on time, and trial visits that are followed up. Usually the Business package. https://sunilbishnoi.co.in/industries/gyms/
+- Real estate and builders: Project pages that answer buyers' questions, and every lead followed up on time. Usually the Advanced package. https://sunilbishnoi.co.in/industries/realestate/
+- Hotels, resorts and homestays: Direct bookings on your own site, with rooms, photos and prices in one place. Usually the Business package. https://sunilbishnoi.co.in/industries/hotels/
+- Travel agencies and tours: Tour packages that explain themselves, and enquiries answered in minutes. Usually the Business package. https://sunilbishnoi.co.in/industries/travel/
+- CA, tax and legal firms: A professional site that builds trust, and a system that tracks every client's deadlines. Usually the Business package. https://sunilbishnoi.co.in/industries/professionals/
+- Weddings and event planners: Show your best work and turn enquiries into booked dates. Usually the Business package. https://sunilbishnoi.co.in/industries/events/
+### Trade and industry
+- Manufacturers and factories: A catalogue buyers trust, and software that tracks every order from enquiry to dispatch. Usually the Advanced package. https://sunilbishnoi.co.in/industries/manufacturing/
+- Wholesalers and distributors: Let retailers order from your latest price list, and stop chasing payments by phone. Usually the Advanced package. https://sunilbishnoi.co.in/industries/wholesale/
+- Construction and interiors: Show finished projects, and keep every site, payment and client update on track. Usually the Business package. https://sunilbishnoi.co.in/industries/construction/
+### Community
+- Temples, trusts and NGOs: Share events, accept donations with receipts, and keep devotees and members informed. Usually the Business package. https://sunilbishnoi.co.in/industries/trusts/
+### Automobile
+- Car and bike showrooms: Show every model and offer online, and follow up every test drive enquiry on time. Usually the Business package. https://sunilbishnoi.co.in/industries/car-dealers/
+- Garages and service centres: Service booking online, and reminders that bring vehicles back on time. Usually the Business package. https://sunilbishnoi.co.in/industries/garages/
+- Auto parts and accessories shops: Let mechanics and car owners check parts and order on WhatsApp before they come in. Usually the Business package. https://sunilbishnoi.co.in/industries/auto-parts/
+
 ## Pages
 - Home, plans and prices: https://sunilbishnoi.co.in/
 - Business software and automation: https://sunilbishnoi.co.in/business-software/
