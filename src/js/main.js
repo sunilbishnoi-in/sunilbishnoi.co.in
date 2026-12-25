@@ -1,4 +1,5 @@
 // Public site: mobile menu, enquiry form with inline validation, success dialog. No dependencies.
+import { PAGE_RE } from '../../lib/pages.js';
 
 // Mobile menu
 const menuBtn = document.querySelector('.menu-btn');
@@ -34,7 +35,22 @@ document.querySelectorAll('[data-plan]').forEach((a) =>
 // "Discuss your requirement" buttons, and links like /?need=system#contact, preselect what the visitor needs
 const pickNeed = (v) => { if (form && v && form.elements.need.querySelector(`option[value="${CSS.escape(v)}"]`)) form.elements.need.value = v; };
 document.querySelectorAll('[data-need]').forEach((a) => a.addEventListener('click', () => pickNeed(a.dataset.need)));
-pickNeed(new URLSearchParams(location.search).get('need'));
+const query = new URLSearchParams(location.search);
+pickNeed(query.get('need'));
+
+// The form is only on the home page. Quote buttons on other pages carry over which page (and plan) the
+// visitor chose, so the enquiry shows where it came from.
+const isNotFound = !!document.querySelector('[data-nf-path]');
+if (!form && !isNotFound && PAGE_RE.test(location.pathname)) {
+  document.querySelectorAll('a[href^="/"][href$="#contact"]').forEach((a) => {
+    const u = new URL(a.href);
+    u.searchParams.set('from', location.pathname);
+    if (a.dataset.plan) u.searchParams.set('plan', a.dataset.plan);
+    a.setAttribute('href', u.pathname + u.search + u.hash);
+  });
+}
+const cameFrom = PAGE_RE.test(query.get('from') || '') ? query.get('from') : location.pathname;
+if (form && ['build', 'managed'].includes(query.get('plan'))) form.elements.plan.value = query.get('plan');
 
 // Phone mock-up in the hero shows the visitor's current time, like a real phone
 const clock = document.querySelector('.s-time');
@@ -106,7 +122,7 @@ if (form) {
       const res = await fetch('/api/lead', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...data, page: location.pathname }),
+        body: JSON.stringify({ ...data, page: cameFrom }),
       });
       const out = await res.json().catch(() => ({}));
       if (!res.ok || !out.ok) {
@@ -282,6 +298,7 @@ if (dock && hero && 'IntersectionObserver' in window) {
 // Sends: one page view, a heartbeat every 30 s while the tab is visible (so "live now" and time on page work),
 // and clicks on contact buttons. Respects "Do Not Track" / Global Privacy Control.
 (() => {
+  if (isNotFound) return; // a mistyped address isn't a page
   if (navigator.doNotTrack === '1' || navigator.globalPrivacyControl || navigator.webdriver) return;
   const rnd = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
   let sid = '';

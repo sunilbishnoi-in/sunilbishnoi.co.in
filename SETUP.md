@@ -58,7 +58,7 @@ Yahan sab track hota hai:
 - **Dashboard** — naye enquiries, monthly recurring income (MRR), unpaid / overdue invoices
 - **Enquiries** — search, status (new → contacted → quoted → won / lost), notes, WhatsApp/Call button, CSV export, "Convert to client"
 - **Clients** — plan (one-time / managed), stage (onboarding → live), domain, setup fee, monthly fee, billing day
-- **Invoices** — "Create this month's invoices" (har managed client ka ek, duplicate nahi banta), manual invoice, "Mark paid" (UPI/bank/cash)
+- **Invoices** — "Create this month's invoices" (har managed client ka ek, duplicate nahi banta; Settings mein GSTIN ho to 18% GST upar se judta hai), manual invoice, "Mark paid" (UPI/bank/cash). Sirf sabse naya invoice delete hota hai, wo bhi email ya paid hone se pehle; baaki ke liye "Cancel invoice", taaki number lagataar rahein
 - **Activity** — har change ka log (kisne, kab, kya)
 - **Settings** — password change, logout
 

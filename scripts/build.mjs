@@ -5,11 +5,14 @@ import { mkdir, writeFile, copyFile, rm, readdir, readFile } from 'node:fs/promi
 import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SITE, NEEDS } from '../src/site.mjs';
+import { markPrices } from '../lib/settings.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'public');
 const ASSETS = join(OUT, 'assets');
 const YEAR = new Date().getFullYear();
+// Change a date only when the wording of that page changes.
+const UPDATED = { privacy: '2026-12-25', terms: '2026-12-10' };
 
 // ---------- assets ----------
 await mkdir(join(ASSETS, 'fonts'), { recursive: true });
@@ -622,7 +625,7 @@ const home = `
 <section class="sec" id="faq" aria-labelledby="faq-h">
   <div class="wrap">
     <div class="head"><p class="label">Questions</p><h2 id="faq-h">Things people usually ask</h2></div>
-    <div class="faq">${FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}</div>
+    <div class="faq">${FAQ.map(([q, a]) => `<details><summary>${esc(q)}</summary><p>${markPrices(esc(a))}</p></details>`).join('')}</div>
   </div>
 </section>
 
@@ -639,11 +642,11 @@ const privacy = `
   <div class="wrap prose">
     <p class="label">Privacy</p>
     <h1>Privacy policy</h1>
-    <p class="muted">Last updated ${new Date().toISOString().slice(0, 10)}</p>
+    <p class="muted">Last updated ${UPDATED.privacy}</p>
     <p>This site is run by ${esc(SITE.brand)}. This page explains, in plain language, what I collect and why.</p>
     <h2>What I collect</h2>
     <ul>
-      <li>What you type into the enquiry form: name and phone, and optionally email, business name, city and message.</li>
+      <li>What you type into the enquiry form: name and phone, and optionally email, business name, city and message. The page of this site you came to the form from is saved with it.</li>
       <li>A one-way scrambled (hashed) version of your IP address, only to stop spam. The IP itself is never stored.</li>
       <li>Simple visit statistics, kept on this site’s own database: which page was opened, the website you came from, your country and city (from Cloudflare, not GPS), phone or computer, browser, time on page, and clicks on the call, WhatsApp, email and quote buttons.</li>
       <li>No cookies and no ad tracking. Visits are grouped with a one-way scrambled code made from your IP address and browser that changes every day, so you can’t be followed from one day to the next. If your browser sends “Do Not Track” or “Global Privacy Control”, nothing is counted. Visit statistics are deleted after about 13 months.</li>
@@ -665,7 +668,7 @@ const terms = `
   <div class="wrap prose">
     <p class="label">Legal</p>
     <h1>Terms of Service</h1>
-    <p class="muted">Last updated ${new Date().toISOString().slice(0, 10)}</p>
+    <p class="muted">Last updated ${UPDATED.terms}</p>
     <p>These terms apply to the website design, development and management services provided by ${esc(SITE.brand)} (“I”, “me”) to you, the client. Sending an enquiry is free and does not commit you to anything. These terms become binding only when you accept a written quote.</p>
     <h2>1. Quotes and prices</h2>
     <ul>
@@ -823,7 +826,7 @@ const notFound = `
     <h2 class="nf-h">Where most people are heading</h2>
     <ul class="nf-links">
       <li><a href="/">${icon('home')}<span><b>Home</b><small>Websites for any business</small></span></a></li>
-      <li><a href="/#prices">${icon('receipt')}<span><b>Prices</b><small>Built from ₹4,999, or managed from ₹999 a month</small></span></a></li>
+      <li><a href="/#prices">${icon('receipt')}<span><b>Prices</b><small>Built once, or managed every month</small></span></a></li>
       <li><a href="/business-software/">${icon('chart')}<span><b>Business software</b><small>Enquiry tracking, bookings, WhatsApp automation</small></span></a></li>
       <li><a href="/#contact">${icon('message')}<span><b>Free quote</b><small>Tell me what you need, I’ll send a fixed price</small></span></a></li>
     </ul>

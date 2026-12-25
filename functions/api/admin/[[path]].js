@@ -4,7 +4,7 @@
 import { json, clean, ipHash, sameOrigin, crossSite, readJson, HttpError } from '../../../lib/http.js';
 import { login, currentUser, sessionCookie, clearCookie, changePassword, requestPasswordReset, resetPassword, SESSION_IDLE_MIN } from '../../../lib/auth.js';
 import { istDateTime, istDay } from '../../../lib/time.js';
-import { parseItems, computeInvoice, GSTIN_RE, STATE_NAMES, DEFAULT_SAC } from '../../../lib/gst.js';
+import { parseItems, computeInvoice, gstFor, NEW_GST_RATES, GSTIN_RE, STATE_NAMES, DEFAULT_SAC } from '../../../lib/gst.js';
 import { passwordResetCode, testEmail, sendZepto, sendLeadEmails, invoiceEmail } from '../../../lib/emails.js';
 import { readSettings, validate as validateSettings, forgetCachedSettings } from '../../../lib/settings.js';
 
@@ -216,14 +216,16 @@ export async function onRequest(ctx) {
       case 'DELETE /clients/:id': {
         const c = await env.DB.prepare('SELECT name FROM clients WHERE id = ?1').bind(id).first();
         if (!c) throw new HttpError(404, 'Not found.');
-        // Invoices belong to the client, so they go with it (in one transaction). Enquiries stay, unlinked.
-        const [inv] = await env.DB.batch([
-          env.DB.prepare('DELETE FROM invoices WHERE client_id = ?1').bind(id),
+        // Invoices are numbered records, so a client who has any is kept.
+        const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM invoices WHERE client_id = ?1').bind(id).first('n');
+        if (n) throw new HttpError(409, `${c.name} has ${n} invoice(s), so the record has to stay. Set the stage to “Cancelled” instead.`);
+        // Enquiries stay, unlinked.
+        await env.DB.batch([
           env.DB.prepare('UPDATE leads SET client_id = NULL WHERE client_id = ?1').bind(id),
           env.DB.prepare('DELETE FROM clients WHERE id = ?1').bind(id),
         ]);
-        await audit('client.delete', 'client', id, `${c.name} · ${inv.meta.changes} invoice(s)`);
-        return json({ ok: true, invoices: inv.meta.changes });
+        await audit('client.delete', 'client', id, c.name);
+        return json({ ok: true });
       }
 
       // ---- invoices ----
@@ -240,7 +242,7 @@ export async function onRequest(ctx) {
         try { lines = parseItems(rawItems); } catch (e) { throw new HttpError(400, e.message); }
         const taxMode = ['none', 'intra', 'inter'].includes(b.tax_mode) ? b.tax_mode : 'none';
         const rate = taxMode === 'none' ? 0 : Number(b.gst_rate);
-        if (taxMode !== 'none' && ![5, 12, 18, 28].includes(rate)) throw new HttpError(400, 'Choose a GST rate (5, 12, 18 or 28%).');
+        if (taxMode !== 'none' && !NEW_GST_RATES.includes(rate)) throw new HttpError(400, `Choose a GST rate (${NEW_GST_RATES.join(' or ')}%).`);
         const [client, st] = await Promise.all([
           env.DB.prepare('SELECT id, gstin, state FROM clients WHERE id = ?1').bind(clientId).first(),
           readSettings(env),
@@ -255,31 +257,39 @@ export async function onRequest(ctx) {
         const pos = STATE_NAMES.includes(b.place_of_supply) ? b.place_of_supply : client.state || null;
         const sac = taxMode === 'none' ? null : (/^\d{4,8}$/.test(String(b.sac || '')) ? String(b.sac) : DEFAULT_SAC);
         const description = (lines[0].d + (lines.length > 1 ? ` + ${lines.length - 1} more` : '')).slice(0, 300);
-        const r = await env.DB.prepare(
-          `INSERT INTO invoices (client_id, issue_date, due_date, description, amount_paise, items, tax_mode, gst_rate, subtotal_paise, discount_paise, tax_paise, sac, bill_gstin, place_of_supply, notes)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) RETURNING id, issue_date`
-        ).bind(clientId, issue, due, description, t.total, JSON.stringify(lines), taxMode, t.rate, t.subtotal, t.discount, t.tax, sac, billGstin, pos, clean(b.notes, 500) || null).first();
-        await setInvoiceNumber(env, r.id, r.issue_date);
+        const r = await insertInvoice(env, {
+          clientId, issue, due, description, lines, t, taxMode, sac, billGstin, supply: pos, notes: clean(b.notes, 500) || null,
+        }).first();
         audit('invoice.create', 'invoice', r.id, `₹${t.total / 100}${taxMode !== 'none' ? ` incl. ${t.rate}% GST` : ''}`);
         return json({ ok: true, id: r.id, total: t.total });
       }
       case 'POST /invoices/monthly': {
-        // One invoice per active managed client for the current month. UNIQUE(client_id, period) prevents duplicates.
-        const { results: due } = await env.DB.prepare(
-          `SELECT id, monthly_fee_paise, billing_day FROM clients
-           WHERE plan = 'managed' AND stage IN ('build','live') AND monthly_fee_paise >= 100
-             AND id NOT IN (SELECT client_id FROM invoices WHERE period = strftime('%Y-%m','now'))`
-        ).all();
-        for (const c of due) {
-          const r = await env.DB.prepare(
-            `INSERT INTO invoices (client_id, issue_date, due_date, period, description, amount_paise)
-             VALUES (?1, date('now'), date('now','start of month', ?2), strftime('%Y-%m','now'), 'Website care — ' || strftime('%m/%Y','now'), ?3)
-             RETURNING id, issue_date`
-          ).bind(c.id, `+${c.billing_day + 6} days`, c.monthly_fee_paise).first();
-          await setInvoiceNumber(env, r.id, r.issue_date);
-        }
-        await audit('invoice.monthly', 'invoice', null, `${due.length} created`);
-        return json({ ok: true, created: due.length });
+        // One invoice per active managed client for the current month (IST). UNIQUE(client_id, period) prevents duplicates.
+        const issue = istDay();
+        const period = issue.slice(0, 7);
+        const [{ results: clients }, st] = await Promise.all([
+          env.DB.prepare(
+            `SELECT id, monthly_fee_paise, billing_day, gstin, state FROM clients
+             WHERE plan = 'managed' AND stage IN ('build','live') AND monthly_fee_paise >= 100
+               AND id NOT IN (SELECT client_id FROM invoices WHERE period = ?1)`
+          ).bind(period).all(),
+          readSettings(env),
+        ]);
+        const description = `Website care — ${period.slice(5)}/${period.slice(0, 4)}`;
+        const rows = clients.map((c) => {
+          // GST is added on top of the monthly fee when the owner's GSTIN is saved in Settings.
+          const { taxMode, supply } = gstFor(st.gstin, c);
+          const lines = [{ d: description, q: 1, r: c.monthly_fee_paise }];
+          const t = computeInvoice({ lines, taxMode, rate: 18 });
+          // Normally due a week after the billing day. Made later than that: the usual number of days from today.
+          let due = addDays(`${period}-01`, c.billing_day + 6);
+          if (due < issue) due = addDays(issue, Number(st.due_days));
+          return insertInvoice(env, { clientId: c.id, issue, due, period, description, lines, t, taxMode, sac: taxMode === 'none' ? null : DEFAULT_SAC, billGstin: taxMode === 'none' ? null : c.gstin, supply, notes: null });
+        });
+        const made = rows.length ? (await env.DB.batch(rows)).filter((r) => r.results.length).length : 0; // all or none
+        const noState = st.gstin ? clients.filter((c) => !c.state && !c.gstin).length : 0;
+        await audit('invoice.monthly', 'invoice', null, `${made} created`);
+        return json({ ok: true, created: made, noState });
       }
       case 'POST /invoices/:id/send': {
         if (!mailReady(env)) throw new HttpError(400, 'Email is not set up yet (ZEPTOMAIL_TOKEN / MAIL_FROM in Cloudflare).');
@@ -305,7 +315,12 @@ export async function onRequest(ctx) {
       case 'DELETE /invoices/:id': {
         const inv = await env.DB.prepare('SELECT number, amount_paise FROM invoices WHERE id = ?1').bind(id).first();
         if (!inv) throw new HttpError(404, 'Not found.');
-        await env.DB.prepare('DELETE FROM invoices WHERE id = ?1').bind(id).run();
+        // Invoice numbers must run on without gaps, and a number a client has seen must never be used again.
+        const del = await env.DB.prepare(
+          `DELETE FROM invoices WHERE id = ?1 AND emailed_at IS NULL AND status != 'paid'
+             AND ${NUMBER_SEQ} = (SELECT MAX(${NUMBER_SEQ}) FROM invoices)`
+        ).bind(id).run();
+        if (!del.meta.changes) throw new HttpError(409, 'Only the newest invoice can be deleted, and only before it is emailed or paid. Use “Cancel invoice” instead, so your invoice numbers have no gaps.');
         await audit('invoice.delete', 'invoice', id, `${inv.number} · ₹${inv.amount_paise / 100}`);
         return json({ ok: true });
       }
@@ -314,7 +329,8 @@ export async function onRequest(ctx) {
         if (!INV_STATUS.includes(b.status)) throw new HttpError(400, 'Invalid status.');
         const paidOn = b.status === 'paid' ? (DATE_RE.test(b.paid_on) ? b.paid_on : new Date().toISOString().slice(0, 10)) : null;
         const method = b.status === 'paid' && METHODS.includes(b.method) ? b.method : null;
-        const r = await env.DB.prepare('UPDATE invoices SET status = ?1, paid_on = ?2, method = ?3 WHERE id = ?4').bind(b.status, paidOn, method, id).run();
+        // Cancelling a monthly invoice frees its month, so a corrected one can be made.
+        const r = await env.DB.prepare("UPDATE invoices SET status = ?1, paid_on = ?2, method = ?3, period = CASE WHEN ?1 = 'cancelled' THEN NULL ELSE period END WHERE id = ?4").bind(b.status, paidOn, method, id).run();
         if (!r.meta.changes) throw new HttpError(404, 'Not found.');
         await audit('invoice.status', 'invoice', id, b.status);
         return json({ ok: true });
@@ -627,9 +643,17 @@ function rupeesToPaise(v) {
   return Math.round(n * 100);
 }
 
-async function setInvoiceNumber(env, id, issueDate) {
-  const number = `INV-${issueDate.slice(0, 4)}${issueDate.slice(5, 7)}-${String(id).padStart(4, '0')}`;
-  await env.DB.prepare('UPDATE invoices SET number = ?1 WHERE id = ?2').bind(number, id).run();
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+
+// Invoice numbers look like INV-202612-0007. The last part counts up by one across all invoices.
+// It is worked out inside the INSERT itself, so two invoices can't get the same number and none is skipped.
+const NUMBER_SEQ = 'CAST(substr(number, 12) AS INTEGER)';
+function insertInvoice(env, { clientId, issue, due, period = null, description, lines, t, taxMode, sac, billGstin, supply, notes }) {
+  return env.DB.prepare(
+    `INSERT INTO invoices (number, client_id, issue_date, due_date, period, description, amount_paise, items, tax_mode, gst_rate, subtotal_paise, discount_paise, tax_paise, sac, bill_gstin, place_of_supply, notes)
+     VALUES (?1 || printf('%04d', (SELECT COALESCE(MAX(${NUMBER_SEQ}), 0) + 1 FROM invoices)), ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+     ON CONFLICT (client_id, period) DO NOTHING RETURNING id`
+  ).bind(`INV-${issue.slice(0, 4)}${issue.slice(5, 7)}-`, clientId, issue, due, period, description, t.total, JSON.stringify(lines), taxMode, t.rate, t.subtotal, t.discount, t.tax, sac, billGstin, supply, notes);
 }
 
 function toCsv(rows) {

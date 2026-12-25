@@ -14,6 +14,7 @@ import { sendLeadEmails } from '../../lib/emails.js';
 import { cachedSettings } from '../../lib/settings.js';
 import { json, clean, ipHash, sameOrigin, readJson } from '../../lib/http.js';
 import { istDateTime } from '../../lib/time.js';
+import { PAGE_RE } from '../../lib/pages.js';
 
 const NEEDS = new Set(['new', 'redo', 'shop', 'care', 'system', 'unsure']);
 const PLANS = new Set(['not-sure', 'build', 'managed']);
@@ -46,7 +47,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
   if (!NEEDS.has(lead.need)) return json({ ok: false, error: 'Please choose what you need.', field: 'need' }, 422);
   if (body.agree !== 'yes' && body.agree !== true) return json({ ok: false, error: 'Please accept the Terms of Service and Privacy Policy to continue.', field: 'agree' }, 422);
   if (!PLANS.has(lead.plan)) lead.plan = 'not-sure';
-  if (!lead.page.startsWith('/')) lead.page = '/';
+  if (!PAGE_RE.test(lead.page)) lead.page = '/';
 
   if (env.TURNSTILE_SECRET) {
     const fd = new FormData();

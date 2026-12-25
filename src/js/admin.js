@@ -1,6 +1,7 @@
 import { areaChart, barChart, barList, splitBar, funnel, heatmap, columns, toneColumns, groupedColumns, donut } from './charts.js';
 import { SITE } from '../site.mjs';
-import { computeInvoice, STATE_NAMES, stateOfGstin, DEFAULT_SAC } from '../../lib/gst.js';
+import { computeInvoice, STATE_NAMES, stateOfGstin, DEFAULT_SAC, NEW_GST_RATES } from '../../lib/gst.js';
+import { pageName } from '../../lib/pages.js';
 
 // Admin panel. Plain DOM, hash routing. All data is set with textContent — never innerHTML — so stored text can't inject markup.
 
@@ -161,6 +162,7 @@ const ICONS = {
   trash: 'M4 7h16M10 11v6M14 11v6M5 7l1 13a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-13M9 7V4h6v3',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
   check: 'M5 12.5 10 17 19 7',
+  close: 'M6 6l12 12M18 6 6 18',
   logout: 'M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l-5-5 5-5M5 12h11',
   arrow: 'M9 6l6 6-6 6',
   mail: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1M3 7l9 6 9-6',
@@ -543,8 +545,6 @@ setInterval(() => {
 const num = (n) => Number(n || 0).toLocaleString('en-IN');
 const COUNTRY = new Intl.DisplayNames(['en'], { type: 'region' });
 const countryName = (c) => { try { return c && c !== '??' ? COUNTRY.of(c) : 'Unknown'; } catch { return c; } };
-const PAGE = { '/': 'Home page', '/privacy/': 'Privacy policy' };
-const pageName = (p) => PAGE[p] || p;
 const duration = (s) => (s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, '0')}s`);
 const DEVICE = { mobile: 'Phone', desktop: 'Computer', tablet: 'Tablet' };
 
@@ -893,7 +893,7 @@ async function leadPage(id) {
     h('div', { class: 'cols' },
       h('div', { class: 'stack' },
         h('section', { class: 'card' }, h('h2', {}, 'Details'),
-          dl([['Phone', l.phone], ['Email', l.email], ['Business', l.business], ['City', l.city], ['Needs', NEED[l.need]], ['Option', PLAN[l.plan]], ['Message', l.message], ['Country', l.country]])),
+          dl([['Phone', l.phone], ['Email', l.email], ['Business', l.business], ['City', l.city], ['Needs', NEED[l.need]], ['Option', PLAN[l.plan]], ['Message', l.message], ['Country', l.country], ['Came from', l.page ? pageName(l.page) : '']])),
         h('section', { class: 'card' }, h('h2', {}, 'Notes'),
           h('form', { class: 'stack', onsubmit: async (e) => {
             e.preventDefault();
@@ -1019,23 +1019,35 @@ async function clientPage(id) {
 
 async function deleteClient(c) {
   const n = c.invoice_count || 0;
+  if (n) { toast(`${c.name} has ${n} invoice(s), so the record has to stay. Set the stage to “Cancelled” instead.`, true); return; }
   const ok = await confirmDialog({
     title: `Delete ${c.name}?`,
-    body: n ? `This also deletes their ${n} invoice(s), including paid ones, so they’ll disappear from your income totals. This can’t be undone. To keep the record, set the stage to “Cancelled” instead.` : 'Their details are removed for good. This can’t be undone.',
-    action: 'Delete client', typeToConfirm: n ? c.name : null,
+    body: 'Their details are removed for good. This can’t be undone.',
+    action: 'Delete client',
   });
   if (!ok) return;
-  try { const r = await api(`clients/${c.id}`, { method: 'DELETE' }); toast(r.invoices ? `Client and ${r.invoices} invoice(s) deleted` : 'Client deleted'); if (location.hash === '#/clients') route(); else location.hash = '#/clients'; } catch (x) { toast(x.message, true); }
+  try { await api(`clients/${c.id}`, { method: 'DELETE' }); toast('Client deleted'); if (location.hash === '#/clients') route(); else location.hash = '#/clients'; } catch (x) { toast(x.message, true); }
 }
 
 async function deleteInvoice(i, after) {
   const ok = await confirmDialog({
     title: `Delete invoice ${i.number}?`,
-    body: i.status === 'paid' ? `This invoice is paid (${rupees(i.amount_paise)}). Deleting it removes the payment from your records. This can’t be undone.` : `${rupees(i.amount_paise)} · ${i.description}. This can’t be undone.`,
+    body: `${rupees(i.amount_paise)} · ${i.description}. Its number will be used for your next invoice, so only delete it if you haven’t given it to the client. This can’t be undone.`,
     action: 'Delete invoice',
   });
   if (!ok) return;
   try { await api(`invoices/${i.id}`, { method: 'DELETE' }); toast(`Invoice ${i.number} deleted`); after(); } catch (x) { toast(x.message, true); }
+}
+
+// Cancelled invoices keep their number, so the series has no gaps, and stop counting as income.
+async function cancelInvoice(i, after) {
+  const ok = await confirmDialog({
+    title: `Cancel invoice ${i.number}?`,
+    body: `${i.status === 'paid' ? `It is marked as paid (${rupees(i.amount_paise)}); cancelling removes that payment from your income. ` : ''}The invoice stays in your records as cancelled and keeps its number.`,
+    action: 'Cancel invoice',
+  });
+  if (!ok) return;
+  try { await api(`invoices/${i.id}`, { method: 'PATCH', body: { status: 'cancelled' } }); toast(`Invoice ${i.number} cancelled`); after(); } catch (x) { toast(x.message, true); }
 }
 
 function invoiceTable(rows, reload, showClient = true) {
@@ -1053,6 +1065,7 @@ function invoiceTable(rows, reload, showClient = true) {
             ['Download PDF', 'download', () => (location.hash = `#/invoices/${i.id}?print=1`)],
             i.status !== 'cancelled' ? ['Email to client', 'send', async () => { try { const { invoice } = await api(`invoices/${i.id}`); emailInvoiceDialog(invoice, reload); } catch (x) { toast(x.message, true); } }] : null,
             i.status === 'sent' ? ['Mark as paid', 'check', () => paidDialog(i, reload)] : null,
+            i.status !== 'cancelled' ? ['Cancel invoice', 'close', () => cancelInvoice(i, reload)] : null,
             ['Delete invoice', 'trash', () => deleteInvoice(i, reload), { danger: true }],
           ], `Actions for ${i.number}`))],
     })),
@@ -1099,7 +1112,7 @@ async function invoiceDialog(clientId, reload) {
   // GST section
   let mode = 'none'; // none | gst
   const typeSeg = h('div', { class: 'seg seg--wide', role: 'group', 'aria-label': 'Invoice type' });
-  const rateSel = h('select', { 'aria-label': 'GST rate' }, [5, 12, 18, 28].map((r) => h('option', { value: r, selected: r === 18 }, `${r}%`)));
+  const rateSel = h('select', { 'aria-label': 'GST rate' }, NEW_GST_RATES.map((r) => h('option', { value: r, selected: r === 18 }, `${r}%`)));
   const supplySel = h('select', { 'aria-label': 'Place of supply' }, h('option', { value: '' }, 'Choose state…'), STATE_NAMES.map((n) => h('option', { value: n }, n)));
   const gstinIn = h('input', { maxlength: 15, placeholder: '08ABCDE1234F1Z5 (optional)', autocapitalize: 'characters', spellcheck: 'false' });
   const sacIn = h('input', { value: DEFAULT_SAC, inputmode: 'numeric', maxlength: 8 });
@@ -1240,13 +1253,13 @@ async function invoicesPage(params) {
     h('div', { class: 'mini-kpi tone-ok' }, h('span', {}, 'Paid this month'), h('b', {}, rupees(sum(all.filter((i) => i.status === 'paid' && (i.paid_on || '').startsWith(month)))))),
     h('div', { class: 'mini-kpi' }, h('span', {}, 'GST on invoices'), h('b', {}, rupees(all.filter((i) => i.status !== 'cancelled').reduce((a, i) => a + (i.tax_paise || 0), 0))), h('small', {}, 'excluding cancelled')));
   const monthly = h('button', { class: 'btn', type: 'button' }, 'Create this month’s invoices');
-  monthly.addEventListener('click', () => busy(monthly, async () => { const r = await api('invoices/monthly', { method: 'POST' }); toast(r.created ? `${r.created} monthly invoice(s) created` : 'All managed clients are already invoiced this month'); reload(); }));
+  monthly.addEventListener('click', () => busy(monthly, async () => { const r = await api('invoices/monthly', { method: 'POST' }); toast(r.created ? `${r.created} monthly invoice(s) created${r.noState ? `. ${r.noState} client(s) have no state saved, so CGST + SGST was used` : ''}` : 'All managed clients are already invoiced this month'); reload(); }));
   const total = invoices.reduce((a, i) => a + i.amount_paise, 0);
   shell('Invoices', `${invoices.length} shown · ${rupees(total)}`, [h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => invoiceDialog(null, reload) }, icon('plus'), 'New invoice'), monthly],
     h('div', { class: 'stack' },
       kpis,
       filterBar('status', [['sent', 'Unpaid'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['draft', 'Draft'], ['cancelled', 'Cancelled']], status, '#/invoices', counts),
-      h('p', { class: 'sub small' }, 'Monthly invoices are made for managed clients in the Build or Live stage. For one-time work, open the client and click “New invoice”.'),
+      h('p', { class: 'sub small' }, 'Monthly invoices are made for managed clients in the Build or Live stage. If your GSTIN is saved in Settings, 18% GST is added on top of the monthly fee. For one-time work, open the client and click “New invoice”.'),
       invoiceTable(invoices, reload)));
 }
 
@@ -1286,6 +1299,7 @@ async function invoicePage(id, params) {
     i.status === 'sent' ? h('button', { class: 'btn btn--ghost', type: 'button', onclick: () => paidDialog(i, reload) }, icon('check'), 'Mark paid') : null,
     menuButton(h('span', { class: 'btn btn--ghost btn--icon' }, icon('more')), [
       ['Open client', 'users', () => (location.hash = `#/clients/${i.client_id}`)],
+      i.status !== 'cancelled' ? ['Cancel invoice', 'close', () => cancelInvoice(i, reload)] : null,
       ['Delete invoice', 'trash', () => deleteInvoice(i, () => (location.hash = '#/invoices')), { danger: true }],
     ], 'More actions'),
   ],

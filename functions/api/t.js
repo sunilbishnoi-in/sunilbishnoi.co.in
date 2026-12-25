@@ -4,11 +4,11 @@
 // Privacy: no cookies, no IP stored. The visitor id is a salted hash that changes every IST day.
 import { sha256Hex, sameOrigin } from '../../lib/http.js';
 import { istDay } from '../../lib/time.js';
+import { PAGE_RE } from '../../lib/pages.js'; // only real public pages are counted
 
 const HEX16 = /^[0-9a-f]{16}$/;
 const EVENTS = new Set(['whatsapp', 'call', 'email', 'quote_click', 'form_start', 'form_submit']);
 const BOT = /bot|crawl|spider|slurp|headless|lighthouse|pagespeed|preview|monitor|curl|wget|python|scrapy|httpclient|axios|node-fetch|go-http|java\//i;
-const PATHS = /^\/(privacy\/)?$/; // only real public pages are counted
 const noContent = () => new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 
 export async function onRequestPost({ request, env, waitUntil }) {
@@ -22,7 +22,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
   try { b = JSON.parse(raw); } catch { return noContent(); }
   if (!b || typeof b !== 'object' || !HEX16.test(b.pid) || !HEX16.test(b.sid)) return noContent();
   const path = String(b.path || '');
-  if (!PATHS.test(path)) return noContent();
+  if (!PAGE_RE.test(path)) return noContent();
 
   const day = istDay();
   const ip = request.headers.get('CF-Connecting-IP') || '';
