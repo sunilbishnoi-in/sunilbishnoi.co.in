@@ -2,21 +2,22 @@
 
 Already done: code, GitHub repo, D1 database `sb-leads` (table `leads`), Node.js 26 LTS.
 
-## 1. Cloudflare Pages ko GitHub se jodo
-1. dash.cloudflare.com → **Workers & Pages** → **Create** → **Pages** → **Connect to Git**
-2. Repo `sunilbishnoi.co.in` chuno
-3. Build settings:
-   - Framework preset: **None**
-   - Build command: `npm run build`
-   - Build output directory: `public`
-   - Environment variable: `NODE_VERSION` = `26`
-4. **Save and Deploy**. Ab har `git push` pe site apne aap update hogi.
+## 1. GitHub se auto deploy
+Pages project `sunilbishnoi` bana hua hai, par wo GitHub se juda nahi hai. Deploy `.github/workflows/deploy.yml` karta hai. Ek baar ye do secrets daalne hain:
+1. dash.cloudflare.com → **My Profile → API Tokens → Create Token → Create Custom Token**
+   - Permission: **Account → Cloudflare Pages → Edit** (sirf yahi ek)
+   - Account Resources: sirf apna account
+2. GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**
+   - `CLOUDFLARE_API_TOKEN` = upar wala token
+   - `CLOUDFLARE_ACCOUNT_ID` = Cloudflare account ID (Workers & Pages page par dikhta hai)
+
+Ab `main` par har push ke baad site apne aap update hogi. Status: repo ka **Actions** tab. Wahan **Deploy → Run workflow** se bina push ke bhi deploy ho sakta hai. Apne computer se `npm run deploy` pehle ki tarah chalta hai.
 
 ## 2. D1 database bind karo
 Pages project → **Settings → Bindings → Add → D1 database**
 - Variable name: `DB`
 - Database: `sb-leads`
-Phir **Deployments → Retry deployment**.
+Phir dobara deploy karo (step 1).
 
 ## 3. Domain jodo
 Pages project → **Custom domains** → `sunilbishnoi.co.in` aur `www.sunilbishnoi.co.in` add karo (domain Cloudflare pe hai, DNS apne aap ban jayega).
